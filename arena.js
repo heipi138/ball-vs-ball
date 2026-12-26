@@ -66,12 +66,18 @@
     return null;
   }
 
-  // While biting, the vampire sticks to its prey and follows it; normal
-  // steering, speed bounds and free movement are skipped meanwhile.
-  // Roaming (cooldown, ready or not) is ordinary bouncing movement.
+  // While biting, BOTH the vampire and its prey stop moving: the pair
+  // freezes at the attach position for the whole drain (no following,
+  // no dragging). Steering, speed bounds and free movement are skipped
+  // for both; the prey's weapons keep spinning/firing. Roaming
+  // (cooldown, ready or not) is ordinary bouncing movement.
   function isVampBusy(f) {
     const w = vampWeapon(f);
     return Boolean(w && w.vampState === 'bite');
+  }
+
+  function isVampFrozen(f) {
+    return isVampBusy(f) || Boolean(f.vampBittenBy);
   }
 
   // Closest points between two segments; returns {d, x, y} where
@@ -183,6 +189,12 @@
       vampOffsetAngle: 0,
       vampSavedVx: 0,
       vampSavedVy: 0,
+      vampPreySavedVx: 0,
+      vampPreySavedVy: 0,
+      vampFreezeX: 0,
+      vampFreezeY: 0,
+      vampPreyFreezeX: 0,
+      vampPreyFreezeY: 0,
       // Spider web: wall anchors, each strand runs from its anchor
       // straight to the spider's body (fan converging on the spider).
       // Anchors never expire, no cap; strands vanish on death.
@@ -663,14 +675,23 @@
     const hookAnchored = isHookAnchored(f);
     const hookDragged = Boolean(f.hookDraggedBy);
     const vampBusy = isVampBusy(f);
-    if (hookAnchored || hookDragged) {
+    // Bite freeze: vampire and prey both stop. External displacement
+    // (fishhook drag) takes priority over the freeze.
+    const vampFrozen = isVampFrozen(f) && !hookDragged;
+    if (hookAnchored || hookDragged || vampFrozen) {
       f.vx = 0;
       f.vy = 0;
+    }
+    if (vampFrozen) {
+      // Pin to the attach position (knockback/blink cannot move the pair)
+      const bw = vampBusy ? vampWeapon(f) : f.vampBittenBy.weapon;
+      f.x = vampBusy ? bw.vampFreezeX : bw.vampPreyFreezeX;
+      f.y = vampBusy ? bw.vampFreezeY : bw.vampPreyFreezeY;
     }
 
     // Subtle homing steer so balls stay actively engaged
     const target = this._findNearestEnemy(f);
-    if (target && f.stunTimer <= 0 && !hookAnchored && !hookDragged && !vampBusy) {
+    if (target && f.stunTimer <= 0 && !hookAnchored && !hookDragged && !vampFrozen) {
       const dx = target.x - f.x;
       const dy = target.y - f.y;
       const d = Math.hypot(dx, dy) || 1;
@@ -683,7 +704,7 @@
       f.vy += (dy / d) * steerForce * dt;
     }
 
-    if (!hookAnchored && !hookDragged && !vampBusy) {
+    if (!hookAnchored && !hookDragged && !vampFrozen) {
     // Maintain lively speed bounds
     const curSpd = Math.hypot(f.vx, f.vy) || 1;
     const minSpd = f.baseSpeed * 0.82 * speedFactor;
@@ -799,8 +820,8 @@
     // off, and the prey takes no collision impulse from the attach.
     if (aVamp && this._tryVampAttach(a, aVamp, b)) return;
     if (bVamp && this._tryVampAttach(b, bVamp, a)) return;
-    const aFixed = Boolean(a.hookDraggedBy) || isHookAnchored(a) || Boolean(aVamp && aVamp.vampState === 'bite');
-    const bFixed = Boolean(b.hookDraggedBy) || isHookAnchored(b) || Boolean(bVamp && bVamp.vampState === 'bite');
+    const aFixed = Boolean(a.hookDraggedBy) || isHookAnchored(a) || isVampFrozen(a);
+    const bFixed = Boolean(b.hookDraggedBy) || isHookAnchored(b) || isVampFrozen(b);
     if (aFixed && !bFixed) {
       b.x += nx * overlap;
       b.y += ny * overlap;
@@ -818,11 +839,21 @@
     const rvy = b.vy - a.vy;
     const velAlong = rvx * nx + rvy * ny;
     if (velAlong < 0) {
-      const impulse = -(1.85) * velAlong * 0.5;
-      a.vx -= impulse * nx;
-      a.vy -= impulse * ny;
-      b.vx += impulse * nx;
-      b.vy += impulse * ny;
+      if (aFixed && !bFixed) {
+        // Fixed ball (e.g. bite-frozen pair) is never pushed; the
+        // incoming ball takes the full bounce instead.
+        b.vx -= 1.85 * velAlong * nx;
+        b.vy -= 1.85 * velAlong * ny;
+      } else if (bFixed && !aFixed) {
+        a.vx += 1.85 * velAlong * nx;
+        a.vy += 1.85 * velAlong * ny;
+      } else if (!aFixed && !bFixed) {
+        const impulse = -(1.85) * velAlong * 0.5;
+        a.vx -= impulse * nx;
+        a.vy -= impulse * ny;
+        b.vx += impulse * nx;
+        b.vy += impulse * ny;
+      }
       this._spawnSparks((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, '#ffffff', 6);
       if (global.BVBAudio) global.BVBAudio.wallBounce();
     }
@@ -977,7 +1008,7 @@
       }
 
       // Phantom periodic Phase Blink!
-      if (w.type === 'phantom') {
+      if (w.type === 'phantom' && !f.vampBittenBy) {
         w.specialTimer -= dt;
         if (w.specialTimer <= 0) {
           w.specialTimer = 2.35;
@@ -1300,14 +1331,17 @@
       f.alive && !f.hookDraggedBy && f.stunTimer <= 0 && f.chillStacks <= 0;
   };
 
-  // Attach without touching the prey: its position/velocity are never
-  // modified here or during the bite, so it is never slammed into a wall
-  // or dragged. The vampire simply sticks to its edge and follows.
+  // Attach and freeze: both balls stop at the attach position for the
+  // whole bite. The prey is never slammed into a wall, dragged or
+  // followed; its pre-attach velocity is saved and restored on release.
   ArenaEngine.prototype._tryVampAttach = function (f, w, prey) {
     if (!this._vampReady(f, w)) return false;
     if (!prey || !isTargetable(prey) || prey.team === f.team) return false;
+    if (prey.vampBittenBy) return false;
     w.vampSavedVx = f.vx;
     w.vampSavedVy = f.vy;
+    w.vampPreySavedVx = prey.vx;
+    w.vampPreySavedVy = prey.vy;
     w.vampState = 'bite';
     w.vampTarget = prey;
     w.vampTimer = 0.9;
@@ -1318,6 +1352,14 @@
     w.angle = w.vampAngle;
     refreshHitPhase(f);
     this._attachVamp(f, w);
+    // Freeze both at the attach position.
+    w.vampFreezeX = f.x;
+    w.vampFreezeY = f.y;
+    w.vampPreyFreezeX = prey.x;
+    w.vampPreyFreezeY = prey.y;
+    prey.vampBittenBy = { owner: f, weapon: w };
+    f.vx = 0; f.vy = 0;
+    prey.vx = 0; prey.vy = 0;
     this._spawnRing(prey.x, prey.y, 6, 46, '#e11d48', 0.26);
     this._spawnSparks(prey.x, prey.y, '#f43f5e', 12);
     this.hitStop = Math.max(this.hitStop, 0.04);
@@ -1332,6 +1374,20 @@
     w.vampTarget = null;
     w.vampTicks = 0;
     refreshHitPhase(f);
+    // Unfreeze the prey and restore its pre-attach velocity (unless an
+    // external drag currently owns its movement).
+    if (target) {
+      if (target.vampBittenBy && target.vampBittenBy.weapon === w) target.vampBittenBy = null;
+      if (target.alive && !target.hookDraggedBy) {
+        if (Math.hypot(w.vampPreySavedVx, w.vampPreySavedVy) > 10) {
+          target.vx = w.vampPreySavedVx;
+          target.vy = w.vampPreySavedVy;
+        } else {
+          target.vx = -Math.cos(w.vampOffsetAngle) * target.baseSpeed;
+          target.vy = -Math.sin(w.vampOffsetAngle) * target.baseSpeed;
+        }
+      }
+    }
     if (!f.alive) return;
     // Release at the prey's edge (no overlap, so normal collision does
     // not shove either ball) and leave with the vampire's own velocity
@@ -1388,7 +1444,22 @@
         this._endVamp(f, w);
         return;
       }
-      this._attachVamp(f, w);
+      // Hold the freeze: pin both balls at the attach position.
+      // External displacement (fishhook drag on either ball) takes
+      // priority for that ball; the other stays frozen, no following.
+      if (!f.hookDraggedBy) { f.x = w.vampFreezeX; f.y = w.vampFreezeY; f.vx = 0; f.vy = 0; }
+      if (!target.hookDraggedBy) { target.x = w.vampPreyFreezeX; target.y = w.vampPreyFreezeY; target.vx = 0; target.vy = 0; }
+      // Sudden-death shrink burn still applies to the frozen prey if
+      // the shrink wall has passed it (vampire is hit-phase invincible).
+      if (this.suddenDeath && target.wallBurnCooldown <= 0) {
+        const ins = WALL_PAD + this.shrinkInset;
+        if (target.x < ins + target.radius || target.x > WORLD - ins - target.radius ||
+            target.y < ins + target.radius || target.y > WORLD - ins - target.radius) {
+          target.wallBurnCooldown = 0.42;
+          this._applyDamage(null, target, 7, { color: '#f43f5e', label: '-7 🔥' });
+          if (!target.alive) { this._endVamp(f, w); return; }
+        }
+      }
       w.vampTimer -= dt;
       w.vampTickTimer -= dt;
       while (w.vampTickTimer <= 0 && w.vampTicks < 3) {
@@ -1405,7 +1476,6 @@
           this._endVamp(f, w);
           return;
         }
-        this._attachVamp(f, w);
       }
       if (w.vampTimer <= 0 && w.vampTicks >= 3) {
         // Completed drain: growth, +1 damage per tick from now on.
@@ -1419,15 +1489,15 @@
   ArenaEngine.prototype._attachVamp = function (f, w) {
     const target = w.vampTarget;
     if (!target) return;
-    // Stick to the prey's edge and follow it. Only the vampire moves;
-    // the prey's position and velocity are left exactly as they were.
+    // Snap to the prey's edge at the attach instant only; afterwards
+    // both balls stay frozen there (see bite update pinning).
     const attachD = target.radius + f.radius * 0.55;
     const minB = WALL_PAD + this.shrinkInset + f.radius;
     const maxB = WORLD - WALL_PAD - this.shrinkInset - f.radius;
     f.x = clamp(target.x + Math.cos(w.vampOffsetAngle) * attachD, minB, maxB);
     f.y = clamp(target.y + Math.sin(w.vampOffsetAngle) * attachD, minB, maxB);
-    f.vx = target.vx;
-    f.vy = target.vy;
+    f.vx = 0;
+    f.vy = 0;
     w.vampAngle = Math.atan2(target.y - f.y, target.x - f.x);
     w.angle = w.vampAngle;
   };
@@ -1963,12 +2033,22 @@
         victim.hookDraggedBy = null;
         this._endHook(drag.owner, drag.weapon, false);
       }
+      if (victim.vampBittenBy) victim.vampBittenBy = null;
       for (let wi = 0; wi < victim.weapons.length; wi++) {
         const vw = victim.weapons[wi];
         if (vw.type === 'fishhook' && vw.hookState !== 'cooldown') {
           this._endHook(victim, vw, false);
         }
         if (vw.type === 'vampire' && vw.vampState !== 'cooldown') {
+          // Vampire died mid-bite: unfreeze the prey, restore velocity.
+          const prey = vw.vampTarget;
+          if (prey && prey.vampBittenBy && prey.vampBittenBy.weapon === vw) {
+            prey.vampBittenBy = null;
+            if (prey.alive && !prey.hookDraggedBy) {
+              prey.vx = vw.vampPreySavedVx;
+              prey.vy = vw.vampPreySavedVy;
+            }
+          }
           vw.vampState = 'cooldown';
           vw.vampTimer = 2.2;
           vw.vampTarget = null;
