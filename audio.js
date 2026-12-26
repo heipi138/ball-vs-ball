@@ -448,6 +448,54 @@
     osc.stop(t + 0.055);
   }
 
+  function spearPlant() {
+    const c = ensureCtx();
+    if (!c || !throttle('spearPlant', 140)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1560, t);
+    osc.frequency.exponentialRampToValueAtTime(880, t + 0.05);
+    gain.gain.setValueAtTime(0.035, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.06);
+  }
+
+  function spearPierce() {
+    const c = ensureCtx();
+    if (!c || !throttle('spearPierce', 120)) return;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuffer(c, 0.22);
+    const filter = c.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(3200, t);
+    filter.frequency.exponentialRampToValueAtTime(500, t + 0.2);
+    filter.Q.setValueAtTime(2.4, t);
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.16, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(c.destination);
+    src.start(t);
+    const osc = c.createOscillator();
+    const ogain = c.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1900, t);
+    osc.frequency.exponentialRampToValueAtTime(180, t + 0.2);
+    ogain.gain.setValueAtTime(0.07, t);
+    ogain.gain.exponentialRampToValueAtTime(0.001, t + 0.21);
+    osc.connect(ogain);
+    ogain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.22);
+  }
+
   global.BVBAudio = {
     unlock: unlock,
     setMuted: setMuted,
@@ -472,5 +520,7 @@
     vampBite: vampBite,
     webAnchor: webAnchor,
     webTick: webTick,
+    spearPlant: spearPlant,
+    spearPierce: spearPierce,
   };
 })(window);

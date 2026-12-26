@@ -54,7 +54,8 @@
   function refreshHitPhase(f) {
     f.hitPhaseInvincible = f.weapons.some(function (w) {
       return (w.type === 'fishhook' && w.hookState === 'reeling') ||
-        (w.type === 'vampire' && w.vampState === 'bite');
+        (w.type === 'vampire' && w.vampState === 'bite') ||
+        (w.type === 'thunderspear' && w.spearPierceTimer > 0);
     });
     return f.hitPhaseInvincible;
   }
@@ -112,6 +113,13 @@
   function spiderWeapon(f) {
     for (let i = 0; i < f.weapons.length; i++) {
       if (f.weapons[i].type === 'spider') return f.weapons[i];
+    }
+    return null;
+  }
+
+  function thunderspearWeapon(f) {
+    for (let i = 0; i < f.weapons.length; i++) {
+      if (f.weapons[i].type === 'thunderspear') return f.weapons[i];
     }
     return null;
   }
@@ -200,6 +208,16 @@
       // Anchors never expire, no cap; strands vanish on death.
       webAnchors: [],
       webAnchorColor: '#6d28d9',
+      // Thunderspear: spears planted at the body's position every
+      // 1.8s (first at 1.0s, cap 10, oldest expires). When an enemy
+      // stands on the body-spear line, the body lightning-pierces to
+      // that spear (consuming it), damaging every enemy on the path.
+      spears: [],
+      spearTimer: 1.0,
+      spearCooldown: 0,
+      spearPierceTimer: 0,
+      spearColor: '#2563eb',
+      spearWarn: null,
     };
   }
 
@@ -250,6 +268,10 @@
         ];
         walls.sort(function (p, q) { return p.d - q.d; });
         w.webAnchors.push({ x: walls[0].x, y: walls[0].y, litUntil: 0, touch: {} });
+      }
+      // Two thunderspears: spear color tells arrays apart (deep vs light blue)
+      if (wt === 'thunderspear') {
+        w.spearColor = team === 0 ? '#2563eb' : '#7dd3fc';
       }
       return w;
     });
@@ -785,7 +807,7 @@
           const desired = Math.atan2(target.y - f.y, target.x - f.x);
           w.angle += angleDiff(w.angle, desired) * Math.min(1, dt * 8);
         }
-      } else if (w.type === 'spider') {
+      } else if (w.type === 'spider' || w.type === 'thunderspear') {
         if (Math.hypot(f.vx, f.vy) > 10) w.angle = Math.atan2(f.vy, f.vx);
       } else if (w.type === 'vampire') {
         if (w.vampState === 'cooldown') {
@@ -921,7 +943,7 @@
     });
     // Fishhook/Vampire keep their state machines running even if every
     // enemy is currently untargetable (e.g. mid-bite, mid-flight).
-    if (!enemies.length && w.type !== 'fishhook' && w.type !== 'vampire' && w.type !== 'spider') return;
+    if (!enemies.length && w.type !== 'fishhook' && w.type !== 'vampire' && w.type !== 'spider' && w.type !== 'thunderspear') return;
 
     const baseBall = global.BVBData.getBall(w.type);
     const baseDmg = (baseBall ? baseBall.baseDamage : 10) * f.damageMult;
@@ -1286,6 +1308,12 @@
     // 11. SPIDER — No weapon damage; wall anchors fan strands to its
     // body, ticking in _updateSpiderWebs (runs even while controlled).
     if (w.type === 'spider') {
+      return;
+    }
+
+    // 12. THUNDERSPEAR — Plant spears, lightning-pierce along the line
+    if (w.type === 'thunderspear') {
+      this._updateThunderspear(f, w, dt);
       return;
     }
 
@@ -1810,6 +1838,143 @@
     }
   };
 
+  // Thunderspear plant: drop a spear at the body's current position,
+  // tip toward movement. Cap 10, oldest expires. Spears deal no
+  // damage by themselves and cannot be attacked.
+  ArenaEngine.prototype._plantSpear = function (f, w) {
+    const ang = Math.hypot(f.vx, f.vy) > 10 ? Math.atan2(f.vy, f.vx) : w.angle;
+    w.spears.push({ x: f.x, y: f.y, angle: ang, born: this.elapsed });
+    while (w.spears.length > 10) w.spears.shift();
+    this._spawnSparks(f.x, f.y, '#93c5fd', 4);
+    if (global.BVBAudio && global.BVBAudio.spearPlant) global.BVBAudio.spearPlant();
+  };
+
+  // Thunderspear update. Planting runs on its own timer even while
+  // controlled/dragged (spears drop wherever the body is). Piercing
+  // needs the body free: stunned, frozen/bitten, dragged, mid-bite
+  // or hook-anchored (fusion partners) all block the trigger.
+  // Trigger: an enemy center within its radius of the body-spear
+  // segment with its projection strictly between body and spear;
+  // several spears qualifying picks the farthest from the body.
+  // Hit-phase-invincible enemies still trigger the pierce (they
+  // just take no damage). Spears outside the shrunken arena are
+  // drawn but never judged. A spear still within 50px of the body
+  // is not eligible yet (it was just planted under the body).
+  ArenaEngine.prototype._updateThunderspear = function (f, w, dt) {
+    if (!f.alive) return;
+    if (w.spearPierceTimer > 0) {
+      w.spearPierceTimer = Math.max(0, w.spearPierceTimer - dt);
+      if (w.spearPierceTimer <= 0) refreshHitPhase(f);
+    }
+    if (w.spearCooldown > 0) w.spearCooldown = Math.max(0, w.spearCooldown - dt);
+
+    w.spearTimer -= dt;
+    while (w.spearTimer <= 0) {
+      w.spearTimer += 1.8;
+      this._plantSpear(f, w);
+    }
+
+    const controlled = f.stunTimer > 0 || Boolean(f.hookDraggedBy) ||
+      Boolean(f.vampBittenBy) || isVampBusy(f) || isHookAnchored(f);
+    if (controlled || w.spearCooldown > 0 || w.spearPierceTimer > 0) return;
+    if (!w.spears.length) return;
+
+    const ins = WALL_PAD + this.shrinkInset;
+    const innerMax = WORLD - ins;
+    let best = null;
+    let bestD = -1;
+    for (let si = 0; si < w.spears.length; si++) {
+      const spear = w.spears[si];
+      if (spear.x < ins || spear.x > innerMax || spear.y < ins || spear.y > innerMax) continue;
+      const d = dist(f.x, f.y, spear.x, spear.y);
+      if (d < 50 || d <= bestD) continue;
+      const dx = spear.x - f.x;
+      const dy = spear.y - f.y;
+      const lenSq = dx * dx + dy * dy;
+      for (let ei = 0; ei < this.fighters.length; ei++) {
+        const enemy = this.fighters[ei];
+        if (!enemy.alive || enemy.team === f.team) continue;
+        const t = ((enemy.x - f.x) * dx + (enemy.y - f.y) * dy) / lenSq;
+        if (t <= 0 || t >= 1) continue;
+        if (distToSegment(enemy.x, enemy.y, f.x, f.y, spear.x, spear.y) <= enemy.radius) {
+          best = spear;
+          bestD = d;
+          break;
+        }
+      }
+    }
+    if (best) this._pierceThunderspear(f, w, best);
+  };
+
+  // Lightning pierce: flash the warning line, damage every enemy on
+  // the body-spear segment, teleport the body to the spear (fusion
+  // partner rides along), consume the spear, 1.6s cooldown. The
+  // 0.18s displacement is a hit phase: untargetable and invincible.
+  // Each pierce grows the next one's damage by +1 (cap +6, shown
+  // through damageBonus in the HUD).
+  ArenaEngine.prototype._pierceThunderspear = function (f, w, spear) {
+    const fromX = f.x;
+    const fromY = f.y;
+    const idx = w.spears.indexOf(spear);
+    if (idx >= 0) w.spears.splice(idx, 1);
+    w.spearCooldown = 1.6;
+    w.spearPierceTimer = 0.18;
+    refreshHitPhase(f);
+    w.spearWarn = { x1: fromX, y1: fromY, x2: spear.x, y2: spear.y, until: this.elapsed + 0.14 };
+    this.arcs.push({
+      x1: fromX, y1: fromY, x2: spear.x, y2: spear.y,
+      color: '#e0f2fe', life: 0.25, maxLife: 0.25,
+    });
+    this.arcs.push({
+      x1: fromX, y1: fromY, x2: spear.x, y2: spear.y,
+      color: '#38bdf8', life: 0.25, maxLife: 0.25,
+    });
+    for (let i = 1; i <= 4; i++) {
+      const t = i / 5;
+      f.afterimages.push({
+        x: fromX + (spear.x - fromX) * t,
+        y: fromY + (spear.y - fromY) * t,
+        radius: f.radius,
+        alpha: 0.85,
+        color: '#60a5fa',
+      });
+    }
+
+    const dmg = Math.round(9 * f.damageMult) + w.damageBonus;
+    const dx = spear.x - fromX;
+    const dy = spear.y - fromY;
+    const lenSq = dx * dx + dy * dy;
+    for (let ei = 0; ei < this.fighters.length; ei++) {
+      const enemy = this.fighters[ei];
+      if (!enemy.alive || enemy.team === f.team) continue;
+      const t = lenSq === 0 ? 0 : ((enemy.x - fromX) * dx + (enemy.y - fromY) * dy) / lenSq;
+      if (t < 0 || t > 1) continue;
+      if (distToSegment(enemy.x, enemy.y, fromX, fromY, spear.x, spear.y) > enemy.radius) continue;
+      // Invincible enemies are skipped inside _applyDamage; the
+      // pierce itself still happens.
+      this._applyDamage(f, enemy, dmg, { color: '#bfdbfe', label: '⚡-' + dmg });
+      this._spawnSparks(enemy.x, enemy.y, '#93c5fd', 10);
+    }
+
+    const minB = WALL_PAD + this.shrinkInset + f.radius;
+    const maxB = WORLD - WALL_PAD - this.shrinkInset - f.radius;
+    f.x = clamp(spear.x, minB, maxB);
+    f.y = clamp(spear.y, minB, maxB);
+    f.prevX = f.x;
+    f.prevY = f.y;
+    f.trail.length = 0;
+    this._spawnRing(f.x, f.y, 6, 46, '#38bdf8', 0.26);
+    this._spawnSparks(f.x, f.y, '#bfdbfe', 14);
+    this.shake = Math.max(this.shake, 4);
+    this.hitStop = Math.max(this.hitStop, 0.03);
+    if (global.BVBAudio && global.BVBAudio.spearPierce) global.BVBAudio.spearPierce();
+
+    if (w.damageBonus < 6) {
+      w.damageBonus += 1;
+      this._spawnFloat(f.x, f.y - 34, '+1 PIERCE DMG', '#93c5fd', true);
+    }
+  };
+
   ArenaEngine.prototype._updateProjectiles = function (dt) {
     const minB = WALL_PAD + this.shrinkInset;
     const maxB = WORLD - WALL_PAD - this.shrinkInset;
@@ -2038,6 +2203,10 @@
         const vw = victim.weapons[wi];
         if (vw.type === 'fishhook' && vw.hookState !== 'cooldown') {
           this._endHook(victim, vw, false);
+        }
+        if (vw.type === 'thunderspear' && vw.spearPierceTimer > 0) {
+          vw.spearPierceTimer = 0;
+          refreshHitPhase(victim);
         }
         if (vw.type === 'vampire' && vw.vampState !== 'cooldown') {
           // Vampire died mid-bite: unfreeze the prey, restore velocity.
@@ -2275,6 +2444,83 @@
           ctx.restore();
         }
       }
+    }
+
+    // Thunderspear planted spears (under balls): small spears stuck
+    // in the ground, tip toward the planting movement direction,
+    // owner-colored ring, faint electric flicker. The warning line
+    // flashes along the pierce path the moment it triggers.
+    for (let i = 0; i < this.fighters.length; i++) {
+      const owner = this.fighters[i];
+      const w = thunderspearWeapon(owner);
+      if (!w || !owner.alive) continue;
+      ctx.save();
+      if (w.spearWarn && w.spearWarn.until > this.elapsed) {
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.95)';
+        ctx.lineWidth = 2.5;
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.moveTo(w.spearWarn.x1, w.spearWarn.y1);
+        ctx.lineTo(w.spearWarn.x2, w.spearWarn.y2);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+      for (let si = 0; si < w.spears.length; si++) {
+        const spear = w.spears[si];
+        ctx.save();
+        ctx.translate(spear.x, spear.y);
+        ctx.rotate(spear.angle);
+        // Owner ring at the base
+        ctx.strokeStyle = w.spearColor;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
+        ctx.stroke();
+        // Shaft
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-11, 0);
+        ctx.lineTo(6, 0);
+        ctx.stroke();
+        // Yellow crossguard
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(4, -5);
+        ctx.lineTo(4, 5);
+        ctx.stroke();
+        // Silver-blue tip
+        ctx.fillStyle = '#93c5fd';
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 7;
+        ctx.beginPath();
+        ctx.moveTo(6, -4);
+        ctx.lineTo(17, 0);
+        ctx.lineTo(6, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        // Electric flicker around the tip
+        if (Math.random() < 0.55) {
+          ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          let ex = 8;
+          let ey = (Math.random() - 0.5) * 8;
+          ctx.moveTo(ex, ey);
+          for (let seg = 0; seg < 3; seg++) {
+            ex += 3.5;
+            ey += (Math.random() - 0.5) * 9;
+            ctx.lineTo(ex, ey);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
     }
 
     // Spider webs (under balls): fan of strands from wall anchors
@@ -2573,6 +2819,25 @@
     ctx.strokeText(shortName, f.x, f.y + f.radius + 13);
     ctx.fillText(shortName, f.x, f.y + f.radius + 13);
 
+    // Thunderspear white eyes toward movement (drawn over the body)
+    const tsW = thunderspearWeapon(f);
+    if (tsW) {
+      const fx2 = Math.cos(tsW.angle);
+      const fy2 = Math.sin(tsW.angle);
+      const px2 = -fy2;
+      const py2 = fx2;
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = '#93c5fd';
+      ctx.shadowBlur = 6;
+      [-1, 1].forEach(function (side) {
+        ctx.beginPath();
+        ctx.arc(f.x + fx2 * f.radius * 0.45 + px2 * side * 6.5,
+          f.y + fy2 * f.radius * 0.45 + py2 * side * 6.5, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.shadowBlur = 0;
+    }
+
     ctx.restore();
   };
 
@@ -2720,6 +2985,37 @@
         ctx.arc(f.x + fx * r * 0.52 + px * side * 6.5, f.y + fy * r * 0.52 + py * side * 6.5, 3.4, 0, Math.PI * 2);
         ctx.fill();
       });
+      ctx.restore();
+      return;
+    }
+
+    // Thunderspear: spear tip protruding at the front edge
+    // (no rotating weapon damage)
+    if (w.type === 'thunderspear') {
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(w.angle);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(r - 8, 0);
+      ctx.lineTo(r + 7, 0);
+      ctx.stroke();
+      ctx.strokeStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(r + 5, -5.5);
+      ctx.lineTo(r + 5, 5.5);
+      ctx.stroke();
+      ctx.fillStyle = '#93c5fd';
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.moveTo(r + 7, -4.5);
+      ctx.lineTo(r + 19, 0);
+      ctx.lineTo(r + 7, 4.5);
+      ctx.closePath();
+      ctx.fill();
       ctx.restore();
       return;
     }

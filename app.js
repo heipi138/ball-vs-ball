@@ -379,7 +379,7 @@
       });
     });
     // Sandbox defaults: fighter currently being optimized vs Swordsman (update per character)
-    $('sb-a1').value = 'vampire';
+    $('sb-a1').value = 'thunderspear';
     $('sb-a2').value = 'laser';
     $('sb-b1').value = 'sword';
     $('sb-b2').value = 'conductor';

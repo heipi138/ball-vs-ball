@@ -345,6 +345,23 @@
       tag: 'Web Control',
     },
 
+    {
+      id: 'thunderspear',
+      name: 'Thunderspear',
+      rarity: 'legendary',
+      starter: false,
+      color: '#2563eb',
+      accent: '#bfdbfe',
+      hp: 108,
+      speed: 246,
+      radius: 22,
+      baseDamage: 9,
+      weaponType: 'thunderspear',
+      abilityName: 'Lightning Pierce',
+      abilityDesc: 'Plants a spear every 1.8s; when a foe stands on the line between it and a spear, it lightning-pierces to that spear, damaging every foe on the path. Each pierce grows stronger.',
+      tag: 'Array Pierce',
+    },
+
     // === MYTHIC ===
     {
       id: 'laser',
@@ -521,6 +538,9 @@
         break;
       case 'spider':
         glyph = '<g stroke="' + c + '" stroke-width="2.4" stroke-linecap="round"><path d="M16 16L8 10M15 22H6M16 28l-8 6M28 16l8-6M29 22h9M28 28l8 6"/></g><circle cx="22" cy="22" r="8.5" fill="' + c + '"/><circle cx="19" cy="20" r="2" fill="' + a + '"/><circle cx="25" cy="20" r="2" fill="' + a + '"/>';
+        break;
+      case 'thunderspear':
+        glyph = '<line x1="9" y1="35" x2="28" y2="16" stroke="' + a + '" stroke-width="2.8" stroke-linecap="round"/><polygon points="37,7 26,12 32,18" fill="' + c + '"/><line x1="24" y1="14" x2="30" y2="20" stroke="#facc15" stroke-width="2.6" stroke-linecap="round"/><polygon points="15,20 11,27 15,27 13,33 20,24 16,24" fill="#facc15"/>';
         break;
       case 'laser':
         glyph = '<line x1="9" y1="33" x2="35" y2="11" stroke="' + c + '" stroke-width="6" stroke-linecap="round" stroke-opacity="0.45"/><line x1="9" y1="33" x2="35" y2="11" stroke="' + a + '" stroke-width="2.6" stroke-linecap="round"/><circle cx="33" cy="13" r="4" fill="' + c + '"/>';
