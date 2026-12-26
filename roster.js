@@ -59,7 +59,7 @@
   };
 
   /**
-   * All 17 playable balls across 5 rarities.
+   * All 18 playable balls across 5 rarities.
    * Starter unlocked: sword, spear, shield, bow.
    */
   const ROSTER = [
@@ -311,6 +311,23 @@
       tag: 'Aura Control',
     },
 
+    {
+      id: 'fishhook',
+      name: 'Fishhook',
+      rarity: 'legendary',
+      starter: false,
+      color: '#3b82f6',
+      accent: '#bfdbfe',
+      hp: 120,
+      speed: 210,
+      radius: 23,
+      baseDamage: 10,
+      weaponType: 'fishhook',
+      abilityName: 'Reel Drag',
+      abilityDesc: 'Casts a bouncing hook that never gives up; on catch it reels the foe back along the line path, bleeding them the whole way. Longer line, bigger damage.',
+      tag: 'Drag Control',
+    },
+
     // === MYTHIC ===
     {
       id: 'laser',
@@ -481,6 +498,9 @@
         break;
       case 'zone':
         glyph = '<circle cx="22" cy="22" r="12.5" fill="none" stroke="' + c + '" stroke-width="2.2" stroke-dasharray="5 3"/><circle cx="22" cy="22" r="7.5" fill="' + c + '" fill-opacity="0.28" stroke="' + a + '" stroke-width="2"/><circle cx="22" cy="22" r="2.5" fill="' + a + '"/>';
+        break;
+      case 'fishhook':
+        glyph = '<path d="M30 8v14a8 8 0 1 1-8-8" fill="none" stroke="' + a + '" stroke-width="3" stroke-linecap="round"/><polygon points="22,8 17,15 27,15" fill="' + c + '"/><line x1="30" y1="8" x2="36" y2="8" stroke="' + c + '" stroke-width="2.2" stroke-linecap="round"/>';
         break;
       case 'laser':
         glyph = '<line x1="9" y1="33" x2="35" y2="11" stroke="' + c + '" stroke-width="6" stroke-linecap="round" stroke-opacity="0.45"/><line x1="9" y1="33" x2="35" y2="11" stroke="' + a + '" stroke-width="2.6" stroke-linecap="round"/><circle cx="33" cy="13" r="4" fill="' + c + '"/>';

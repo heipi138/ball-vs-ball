@@ -337,6 +337,62 @@
     });
   }
 
+  function hookCast() {
+    const c = ensureCtx();
+    if (!c || !throttle('hookCast', 80)) return;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuffer(c, 0.16);
+    const filter = c.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2400, t);
+    filter.frequency.exponentialRampToValueAtTime(700, t + 0.15);
+    filter.Q.setValueAtTime(2.4, t);
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.1, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(c.destination);
+    src.start(t);
+  }
+
+  function hookCatch() {
+    const c = ensureCtx();
+    if (!c || !throttle('hookCatch', 80)) return;
+    const t = c.currentTime;
+    [1560, 2340].forEach(function (freq, idx) {
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.68, t + 0.13);
+      gain.gain.setValueAtTime(0.07 / (idx + 1), t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    });
+  }
+
+  function hookReel() {
+    const c = ensureCtx();
+    if (!c || !throttle('hookReel', 170)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(880, t);
+    osc.frequency.exponentialRampToValueAtTime(620, t + 0.04);
+    gain.gain.setValueAtTime(0.035, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.05);
+  }
+
   global.BVBAudio = {
     unlock: unlock,
     setMuted: setMuted,
@@ -355,5 +411,8 @@
     rollReveal: rollReveal,
     ko: ko,
     suddenDeath: suddenDeath,
+    hookCast: hookCast,
+    hookCatch: hookCatch,
+    hookReel: hookReel,
   };
 })(window);

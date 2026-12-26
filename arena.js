@@ -41,6 +41,27 @@
     return d - Math.PI;
   }
 
+  function isHookAnchored(f) {
+    return f.weapons.some(function (w) {
+      return w.type === 'fishhook' && (w.hookState === 'flying' || w.hookState === 'reeling');
+    });
+  }
+
+  // Hit-phase invincibility (2026-12-25 rule): some fighters cannot be
+  // targeted and take no damage during their attack's hit phase.
+  // Fishhook's hit phase is the whole reel. Unified marker on the fighter
+  // so future characters reuse the same checks.
+  function refreshHitPhase(f) {
+    f.hitPhaseInvincible = f.weapons.some(function (w) {
+      return w.type === 'fishhook' && w.hookState === 'reeling';
+    });
+    return f.hitPhaseInvincible;
+  }
+
+  function isTargetable(f) {
+    return f.alive && !f.hitPhaseInvincible;
+  }
+
   const MELEE_TYPES = new Set([
     'sword',
     'spear',
@@ -81,6 +102,16 @@
       ] : [],
       orbGrowthTimer: 4.5,
       boomerangOut: false,
+      // Fishhook state machine: cooldown | flying | reeling
+      hookState: 'cooldown',
+      hookTimer: 0.6,
+      hook: null,
+      hookTarget: null,
+      hookTick: 0,
+      hookSavedVx: 0,
+      hookSavedVy: 0,
+      reelPath: null,
+      reelIndex: 0,
     };
   }
 
@@ -153,6 +184,8 @@
       flashTimer: 0,
       wallBurnCooldown: 0,
       wallSlamBonus: 0,
+      hookDraggedBy: null,
+      hitPhaseInvincible: false,
       // Visual trails & afterimages
       trail: [],
       afterimages: [],
@@ -485,7 +518,7 @@
     let bestD = Infinity;
     for (let i = 0; i < this.fighters.length; i++) {
       const other = this.fighters[i];
-      if (!other.alive || other.team === fighter.team) continue;
+      if (!isTargetable(other) || other.team === fighter.team) continue;
       const d = dist(fighter.x, fighter.y, other.x, other.y);
       if (d < bestD) {
         bestD = d;
@@ -496,6 +529,7 @@
   };
 
   ArenaEngine.prototype._updateFighter = function (f, dt) {
+    refreshHitPhase(f);
     if (f.flashTimer > 0) f.flashTimer = Math.max(0, f.flashTimer - dt);
     if (f.invulnTimer > 0) f.invulnTimer = Math.max(0, f.invulnTimer - dt);
     if (f.wallBurnCooldown > 0) f.wallBurnCooldown = Math.max(0, f.wallBurnCooldown - dt);
@@ -523,9 +557,19 @@
     const speedFactor = f.stunTimer > 0 ? 0.14 : (1 - Math.min(0.52, f.chillStacks * 0.13));
     if (f.stunTimer > 0) f.stunTimer = Math.max(0, f.stunTimer - dt);
 
+    // Fishhook: anchored caster / dragged victim do not self-move.
+    // Velocity is restored explicitly when the hook ends (see _endHook),
+    // so the ball never stays frozen after casting.
+    const hookAnchored = isHookAnchored(f);
+    const hookDragged = Boolean(f.hookDraggedBy);
+    if (hookAnchored || hookDragged) {
+      f.vx = 0;
+      f.vy = 0;
+    }
+
     // Subtle homing steer so balls stay actively engaged
     const target = this._findNearestEnemy(f);
-    if (target && f.stunTimer <= 0) {
+    if (target && f.stunTimer <= 0 && !hookAnchored && !hookDragged) {
       const dx = target.x - f.x;
       const dy = target.y - f.y;
       const d = Math.hypot(dx, dy) || 1;
@@ -538,6 +582,7 @@
       f.vy += (dy / d) * steerForce * dt;
     }
 
+    if (!hookAnchored && !hookDragged) {
     // Maintain lively speed bounds
     const curSpd = Math.hypot(f.vx, f.vy) || 1;
     const minSpd = f.baseSpeed * 0.82 * speedFactor;
@@ -581,6 +626,8 @@
         f.vy += (cy / cd) * 110;
       }
     }
+
+    } // end free-movement block (skipped while hook-anchored / dragged)
 
     // Trail update
     f.trail.push({ x: f.x, y: f.y, a: 0.45 });
@@ -628,10 +675,20 @@
     const nx = dx / d;
     const ny = dy / d;
     const overlap = minD - d;
-    a.x -= nx * overlap * 0.52;
-    a.y -= ny * overlap * 0.52;
-    b.x += nx * overlap * 0.52;
-    b.y += ny * overlap * 0.52;
+    const aFixed = Boolean(a.hookDraggedBy) || isHookAnchored(a);
+    const bFixed = Boolean(b.hookDraggedBy) || isHookAnchored(b);
+    if (aFixed && !bFixed) {
+      b.x += nx * overlap;
+      b.y += ny * overlap;
+    } else if (bFixed && !aFixed) {
+      a.x -= nx * overlap;
+      a.y -= ny * overlap;
+    } else if (!aFixed && !bFixed) {
+      a.x -= nx * overlap * 0.52;
+      a.y -= ny * overlap * 0.52;
+      b.x += nx * overlap * 0.52;
+      b.y += ny * overlap * 0.52;
+    }
 
     const rvx = b.vx - a.vx;
     const rvy = b.vy - a.vy;
@@ -705,9 +762,10 @@
 
   ArenaEngine.prototype._updateWeaponCombat = function (f, w, dt) {
     const enemies = this.fighters.filter(function (o) {
-      return o.alive && o.team !== f.team;
+      return isTargetable(o) && o.team !== f.team;
     });
-    if (!enemies.length) return;
+    // Fishhook keeps flying/reeling even if every enemy is untargetable.
+    if (!enemies.length && w.type !== 'fishhook') return;
 
     const baseBall = global.BVBData.getBall(w.type);
     const baseDmg = (baseBall ? baseBall.baseDamage : 10) * f.damageMult;
@@ -1061,7 +1119,13 @@
       return;
     }
 
-    // 9. NOVA — Orbiting Plasma Spheres That Burst & Multiply
+    // 9. FISHHOOK — Bouncing hook, drag-reel along the line path
+    if (w.type === 'fishhook') {
+      this._updateFishhook(f, w, dt);
+      return;
+    }
+
+    // 10. NOVA — Orbiting Plasma Spheres That Burst & Multiply
     if (w.type === 'nova') {
       w.orbGrowthTimer -= dt;
       if (w.orbGrowthTimer <= 0 && w.orbs.length < 6) {
@@ -1095,6 +1159,211 @@
           }
         }
       }
+    }
+  };
+
+  ArenaEngine.prototype._castHook = function (f, w) {
+    let best = null;
+    let bestD = Infinity;
+    for (let i = 0; i < this.fighters.length; i++) {
+      const other = this.fighters[i];
+      if (!isTargetable(other) || other.team === f.team || other.hookDraggedBy) continue;
+      const d = dist(f.x, f.y, other.x, other.y);
+      if (d < bestD) {
+        bestD = d;
+        best = other;
+      }
+    }
+    if (!best) {
+      w.hookTimer = 0.2;
+      return;
+    }
+    w.hookSavedVx = f.vx;
+    w.hookSavedVy = f.vy;
+    const aim = Math.atan2(best.y - f.y, best.x - f.x) + (Math.random() * 2 - 1) * (6 * Math.PI / 180);
+    w.hook = {
+      x: f.x + Math.cos(aim) * (f.radius + 2),
+      y: f.y + Math.sin(aim) * (f.radius + 2),
+      vx: Math.cos(aim) * 340,
+      vy: Math.sin(aim) * 340,
+      points: [{ x: f.x, y: f.y }],
+      bounces: 0,
+    };
+    w.hookState = 'flying';
+    w.angle = aim;
+    f.vx = 0;
+    f.vy = 0;
+    this._spawnSparks(w.hook.x, w.hook.y, '#22d3ee', 6);
+    if (global.BVBAudio && global.BVBAudio.hookCast) global.BVBAudio.hookCast();
+  };
+
+  ArenaEngine.prototype._endHook = function (f, w, flingTarget) {
+    const target = w.hookTarget;
+    if (target && target.hookDraggedBy && target.hookDraggedBy.weapon === w) {
+      target.hookDraggedBy = null;
+      if (target.alive) {
+        let dx = target.x - f.x;
+        let dy = target.y - f.y;
+        let d = Math.hypot(dx, dy);
+        if (d < 0.001) {
+          dx = Math.cos(w.angle);
+          dy = Math.sin(w.angle);
+          d = 1;
+        }
+        const spd = flingTarget ? 300 : target.baseSpeed;
+        target.vx = (dx / d) * spd;
+        target.vy = (dy / d) * spd;
+        if (flingTarget) {
+          this._spawnSparks(target.x, target.y, '#22d3ee', 10);
+          if (global.BVBAudio && global.BVBAudio.hookReel) global.BVBAudio.hookReel();
+        }
+      }
+    }
+    w.hook = null;
+    w.hookTarget = null;
+    w.reelPath = null;
+    w.reelIndex = 0;
+    w.hookState = 'cooldown';
+    w.hookTimer = 1.2;
+    refreshHitPhase(f);
+    // Restore caster movement along its pre-cast direction.
+    if (f.alive && !f.hookDraggedBy && !isHookAnchored(f)) {
+      let dx = w.hookSavedVx;
+      let dy = w.hookSavedVy;
+      let d = Math.hypot(dx, dy);
+      if (d < 0.001) {
+        dx = Math.cos(w.angle);
+        dy = Math.sin(w.angle);
+        d = 1;
+      }
+      f.vx = (dx / d) * f.baseSpeed;
+      f.vy = (dy / d) * f.baseSpeed;
+    }
+  };
+
+  ArenaEngine.prototype._updateFishhook = function (f, w, dt) {
+    if (w.hookState === 'cooldown') {
+      if (f.hookDraggedBy) return; // cooldown frozen while being dragged
+      w.hookTimer -= dt;
+      if (w.hookTimer <= 0) this._castHook(f, w);
+      return;
+    }
+
+    if (w.hookState === 'flying') {
+      const hook = w.hook;
+      if (!hook) {
+        this._endHook(f, w, false);
+        return;
+      }
+      hook.x += hook.vx * dt;
+      hook.y += hook.vy * dt;
+      const minB = WALL_PAD + this.shrinkInset + 8;
+      const maxB = WORLD - WALL_PAD - this.shrinkInset - 8;
+      let bounced = false;
+      let hitVertical = false;
+      let hitHorizontal = false;
+      if (hook.x < minB) { hook.x = minB; hook.vx = Math.abs(hook.vx); bounced = true; hitVertical = true; }
+      else if (hook.x > maxB) { hook.x = maxB; hook.vx = -Math.abs(hook.vx); bounced = true; hitVertical = true; }
+      if (hook.y < minB) { hook.y = minB; hook.vy = Math.abs(hook.vy); bounced = true; hitHorizontal = true; }
+      else if (hook.y > maxB) { hook.y = maxB; hook.vy = -Math.abs(hook.vy); bounced = true; hitHorizontal = true; }
+      if (bounced) {
+        hook.points.push({ x: hook.x, y: hook.y });
+        hook.bounces += 1;
+        if (hook.bounces % 4 === 0) {
+          const rot = (Math.random() < 0.5 ? -1 : 1) * (4 * Math.PI / 180);
+          const cos = Math.cos(rot);
+          const sin = Math.sin(rot);
+          const nvx = hook.vx * cos - hook.vy * sin;
+          const nvy = hook.vx * sin + hook.vy * cos;
+          const inwardOk =
+            (!hitVertical || Math.sign(nvx) === Math.sign(hook.vx)) &&
+            (!hitHorizontal || Math.sign(nvy) === Math.sign(hook.vy));
+          if (inwardOk) {
+            hook.vx = nvx;
+            hook.vy = nvy;
+          }
+        }
+        this._spawnSparks(hook.x, hook.y, '#22d3ee', 3);
+      }
+      w.angle = Math.atan2(hook.vy, hook.vx);
+
+      // Catch check: enemy fighters (incl. future summons) not already dragged.
+      for (let i = 0; i < this.fighters.length; i++) {
+        const enemy = this.fighters[i];
+        if (!isTargetable(enemy) || enemy.team === f.team || enemy.hookDraggedBy) continue;
+        if (dist(hook.x, hook.y, enemy.x, enemy.y) > enemy.radius + 8) continue;
+        // A dragged fishhook loses its own hook (forced retract into cooldown).
+        for (let wi = 0; wi < enemy.weapons.length; wi++) {
+          const ew = enemy.weapons[wi];
+          if (ew.type === 'fishhook' && ew.hookState !== 'cooldown') {
+            this._endHook(enemy, ew, false);
+          }
+        }
+        w.hookState = 'reeling';
+        refreshHitPhase(f);
+        w.hookTarget = enemy;
+        w.hookTick = 0;
+        w.reelPath = [{ x: enemy.x, y: enemy.y }].concat(hook.points.slice().reverse());
+        w.reelIndex = 1;
+        enemy.hookDraggedBy = { owner: f, weapon: w };
+        enemy.vx = 0;
+        enemy.vy = 0;
+        this._spawnRing(enemy.x, enemy.y, 6, 46, '#22d3ee', 0.26);
+        this._spawnSparks(enemy.x, enemy.y, '#22d3ee', 12);
+        this.hitStop = Math.max(this.hitStop, 0.04);
+        if (global.BVBAudio && global.BVBAudio.hookCatch) global.BVBAudio.hookCatch();
+        break;
+      }
+      return;
+    }
+
+    if (w.hookState === 'reeling') {
+      const target = w.hookTarget;
+      if (!target || !target.alive) {
+        this._endHook(f, w, false);
+        return;
+      }
+      // Continuous damage for the whole reel: -2 every 0.2s.
+      w.hookTick += dt;
+      while (w.hookTick >= 0.2) {
+        w.hookTick -= 0.2;
+        this._applyDamage(f, target, 2, { color: '#ffffff', label: '-2', silent: true });
+        if (global.BVBAudio && global.BVBAudio.hookReel) global.BVBAudio.hookReel();
+        if (!target.alive) {
+          this._endHook(f, w, false);
+          return;
+        }
+      }
+      // Drag along the recorded line path, waypoint by waypoint.
+      let remaining = 260 * dt;
+      while (remaining > 0 && w.reelIndex < w.reelPath.length) {
+        const wp = w.reelPath[w.reelIndex];
+        const dx = wp.x - target.x;
+        const dy = wp.y - target.y;
+        const d = Math.hypot(dx, dy);
+        if (d <= remaining) {
+          target.x = wp.x;
+          target.y = wp.y;
+          remaining -= d;
+          w.reelIndex += 1;
+        } else {
+          target.x += (dx / d) * remaining;
+          target.y += (dy / d) * remaining;
+          remaining = 0;
+        }
+        const onFinalLeg = w.reelIndex >= w.reelPath.length - 1;
+        if (onFinalLeg && dist(target.x, target.y, f.x, f.y) <= f.radius + target.radius + 2) {
+          this._endHook(f, w, true);
+          return;
+        }
+      }
+      if (w.reelIndex >= w.reelPath.length) {
+        this._endHook(f, w, true);
+        return;
+      }
+      target.vx = 0;
+      target.vy = 0;
+      w.angle = Math.atan2(target.y - f.y, target.x - f.x);
     }
   };
 
@@ -1171,7 +1440,7 @@
       let removed = false;
       for (let fIdx = 0; fIdx < this.fighters.length; fIdx++) {
         const target = this.fighters[fIdx];
-        if (!target.alive || target.team === p.team) continue;
+        if (!isTargetable(target) || target.team === p.team) continue;
 
         // Check Shield reflection first
         let reflected = false;
@@ -1232,7 +1501,7 @@
 
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
-      if (!f.alive || f.team === p.team) continue;
+      if (!isTargetable(f) || f.team === p.team) continue;
       const d = dist(p.x, p.y, f.x, f.y);
       if (d <= blastR + f.radius) {
         const dx = f.x - p.x;
@@ -1278,6 +1547,7 @@
 
   ArenaEngine.prototype._applyDamage = function (attacker, victim, amount, opts) {
     if (!victim.alive) return;
+    if (victim.hitPhaseInvincible) return; // hit phase: no damage from any source
     if (victim.invulnTimer > 0 && attacker) {
       this._spawnFloat(victim.x, victim.y - 22, 'DODGE', '#a5b4fc', false);
       return;
@@ -1320,6 +1590,19 @@
       this._spawnSparks(victim.x, victim.y, victim.color, 30);
       this._spawnSparks(victim.x, victim.y, '#ffffff', 14);
       this._spawnFloat(victim.x, victim.y - 12, 'K.O.!', '#f43f5e', true);
+      // Fishhook cleanup: dragged victim dies -> caster released;
+      // caster dies -> dragged victim released with movement restored.
+      if (victim.hookDraggedBy) {
+        const drag = victim.hookDraggedBy;
+        victim.hookDraggedBy = null;
+        this._endHook(drag.owner, drag.weapon, false);
+      }
+      for (let wi = 0; wi < victim.weapons.length; wi++) {
+        const vw = victim.weapons[wi];
+        if (vw.type === 'fishhook' && vw.hookState !== 'cooldown') {
+          this._endHook(victim, vw, false);
+        }
+      }
     }
   };
 
@@ -1696,6 +1979,26 @@
       ctx.restore();
     }
 
+    // Hit-phase invincibility halo (cyan ring, e.g. fishhook reeling)
+    if (f.hitPhaseInvincible) {
+      ctx.save();
+      const pulse = 0.65 + 0.35 * Math.sin(this.elapsed * 10);
+      ctx.strokeStyle = 'rgba(34, 211, 238, ' + (0.55 + 0.35 * pulse).toFixed(3) + ')';
+      ctx.lineWidth = 3;
+      ctx.shadowColor = '#22d3ee';
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.radius + 8 + pulse * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(165, 243, 252, 0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.radius + 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Ball body
     ctx.save();
     if (f.invulnTimer > 0) ctx.globalAlpha = 0.55;
@@ -1775,6 +2078,73 @@
   ArenaEngine.prototype._drawWeapon = function (ctx, f, w) {
     const r = f.radius;
     const len = getWeaponLength(f, w);
+
+    // Fishhook: polyline + glowing hook head (world coords)
+    if (w.type === 'fishhook') {
+      ctx.save();
+      let headX = null;
+      let headY = null;
+      let headAngle = w.angle;
+      if (w.hookState === 'flying' && w.hook) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = 2;
+        ctx.shadowColor = '#22d3ee';
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.moveTo(f.x, f.y);
+        for (let i = 1; i < w.hook.points.length; i++) {
+          ctx.lineTo(w.hook.points[i].x, w.hook.points[i].y);
+        }
+        ctx.lineTo(w.hook.x, w.hook.y);
+        ctx.stroke();
+        headX = w.hook.x;
+        headY = w.hook.y;
+        headAngle = Math.atan2(w.hook.vy, w.hook.vx);
+      } else if (w.hookState === 'reeling' && w.hookTarget && w.reelPath) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = 2;
+        ctx.shadowColor = '#22d3ee';
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.moveTo(w.hookTarget.x, w.hookTarget.y);
+        for (let i = w.reelIndex; i < w.reelPath.length; i++) {
+          ctx.lineTo(w.reelPath[i].x, w.reelPath[i].y);
+        }
+        ctx.stroke();
+        headX = w.hookTarget.x;
+        headY = w.hookTarget.y;
+        const wp = w.reelPath[Math.min(w.reelIndex, w.reelPath.length - 1)];
+        headAngle = Math.atan2(wp.y - headY, wp.x - headX);
+      } else {
+        // Cooldown: white hook emblem swinging at the ball's edge
+        headX = f.x + Math.cos(w.angle) * (r + 9);
+        headY = f.y + Math.sin(w.angle) * (r + 9);
+        headAngle = w.angle;
+      }
+      if (headX !== null) {
+        ctx.translate(headX, headY);
+        ctx.rotate(headAngle);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = '#22d3ee';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.moveTo(-9, 0);
+        ctx.lineTo(1, 0);
+        ctx.arc(1, 4, 6, -Math.PI / 2, Math.PI * 0.95, false);
+        ctx.stroke();
+        ctx.fillStyle = '#22d3ee';
+        ctx.beginPath();
+        ctx.moveTo(-7, 7);
+        ctx.lineTo(-11, 3);
+        ctx.lineTo(-3, 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
 
     // Laser beam draws in world coords
     if (w.type === 'laser') {
