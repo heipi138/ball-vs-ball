@@ -49,13 +49,29 @@
 
   // Hit-phase invincibility (2026-12-25 rule): some fighters cannot be
   // targeted and take no damage during their attack's hit phase.
-  // Fishhook's hit phase is the whole reel. Unified marker on the fighter
-  // so future characters reuse the same checks.
+  // Fishhook's hit phase is the whole reel; Vampire's is the bite drain.
+  // Unified marker on the fighter so future characters reuse the checks.
   function refreshHitPhase(f) {
     f.hitPhaseInvincible = f.weapons.some(function (w) {
-      return w.type === 'fishhook' && w.hookState === 'reeling';
+      return (w.type === 'fishhook' && w.hookState === 'reeling') ||
+        (w.type === 'vampire' && w.vampState === 'bite');
     });
     return f.hitPhaseInvincible;
+  }
+
+  function vampWeapon(f) {
+    for (let i = 0; i < f.weapons.length; i++) {
+      if (f.weapons[i].type === 'vampire') return f.weapons[i];
+    }
+    return null;
+  }
+
+  // While biting, the vampire sticks to its prey and follows it; normal
+  // steering, speed bounds and free movement are skipped meanwhile.
+  // Roaming (cooldown, ready or not) is ordinary bouncing movement.
+  function isVampBusy(f) {
+    const w = vampWeapon(f);
+    return Boolean(w && w.vampState === 'bite');
   }
 
   function isTargetable(f) {
@@ -71,7 +87,6 @@
     'frost',
     'scythe',
     'phantom',
-    'vampire',
   ]);
 
   function makeWeaponState(weaponType, idx, total) {
@@ -112,6 +127,17 @@
       hookSavedVy: 0,
       reelPath: null,
       reelIndex: 0,
+      // Vampire state machine: cooldown (roam; ready when timer <= 0,
+      // attach on collision / small range) | bite (attached drain)
+      vampState: 'cooldown',
+      vampTimer: 0.8,
+      vampAngle: startAngle,
+      vampTarget: null,
+      vampTickTimer: 0,
+      vampTicks: 0,
+      vampOffsetAngle: 0,
+      vampSavedVx: 0,
+      vampSavedVy: 0,
     };
   }
 
@@ -125,7 +151,6 @@
       case 'frost': return 3.5;
       case 'scythe': return 3.4;
       case 'phantom': return 4.4;
-      case 'vampire': return 3.7;
       case 'nova': return 3.1;
       default: return 2.8;
     }
@@ -142,7 +167,6 @@
       case 'frost': return r + 30;
       case 'scythe': return r + 36;
       case 'phantom': return r + 29;
-      case 'vampire': return r + 31;
       default: return r + 26;
     }
   }
@@ -562,6 +586,7 @@
     // so the ball never stays frozen after casting.
     const hookAnchored = isHookAnchored(f);
     const hookDragged = Boolean(f.hookDraggedBy);
+    const vampBusy = isVampBusy(f);
     if (hookAnchored || hookDragged) {
       f.vx = 0;
       f.vy = 0;
@@ -569,7 +594,7 @@
 
     // Subtle homing steer so balls stay actively engaged
     const target = this._findNearestEnemy(f);
-    if (target && f.stunTimer <= 0 && !hookAnchored && !hookDragged) {
+    if (target && f.stunTimer <= 0 && !hookAnchored && !hookDragged && !vampBusy) {
       const dx = target.x - f.x;
       const dy = target.y - f.y;
       const d = Math.hypot(dx, dy) || 1;
@@ -582,7 +607,7 @@
       f.vy += (dy / d) * steerForce * dt;
     }
 
-    if (!hookAnchored && !hookDragged) {
+    if (!hookAnchored && !hookDragged && !vampBusy) {
     // Maintain lively speed bounds
     const curSpd = Math.hypot(f.vx, f.vy) || 1;
     const minSpd = f.baseSpeed * 0.82 * speedFactor;
@@ -658,6 +683,12 @@
           const desired = Math.atan2(target.y - f.y, target.x - f.x);
           w.angle += angleDiff(w.angle, desired) * Math.min(1, dt * 8);
         }
+      } else if (w.type === 'vampire') {
+        if (w.vampState === 'cooldown') {
+          if (Math.hypot(f.vx, f.vy) > 10) w.angle = Math.atan2(f.vy, f.vx);
+        } else {
+          w.angle = w.vampAngle;
+        }
       } else if (w.type !== 'laser' || w.laserState === 'idle') {
         const mult = w.type === 'dagger' ? (1 + Math.min(2.2, w.speedStacks * 0.14)) : 1;
         w.angle += w.spinRate * mult * spinSlow * dt * w.dir;
@@ -675,8 +706,18 @@
     const nx = dx / d;
     const ny = dy / d;
     const overlap = minD - d;
-    const aFixed = Boolean(a.hookDraggedBy) || isHookAnchored(a);
-    const bFixed = Boolean(b.hookDraggedBy) || isHookAnchored(b);
+    const aVamp = vampWeapon(a);
+    const bVamp = vampWeapon(b);
+    // Attached vampire/prey pair: no collision push between them at all,
+    // so the prey is never shoved (e.g. slammed into a wall) by the bite.
+    if ((aVamp && aVamp.vampState === 'bite' && aVamp.vampTarget === b) ||
+        (bVamp && bVamp.vampState === 'bite' && bVamp.vampTarget === a)) return;
+    // Collision attach: a ready vampire latches on instead of bouncing
+    // off, and the prey takes no collision impulse from the attach.
+    if (aVamp && this._tryVampAttach(a, aVamp, b)) return;
+    if (bVamp && this._tryVampAttach(b, bVamp, a)) return;
+    const aFixed = Boolean(a.hookDraggedBy) || isHookAnchored(a) || Boolean(aVamp && aVamp.vampState === 'bite');
+    const bFixed = Boolean(b.hookDraggedBy) || isHookAnchored(b) || Boolean(bVamp && bVamp.vampState === 'bite');
     if (aFixed && !bFixed) {
       b.x += nx * overlap;
       b.y += ny * overlap;
@@ -764,8 +805,9 @@
     const enemies = this.fighters.filter(function (o) {
       return isTargetable(o) && o.team !== f.team;
     });
-    // Fishhook keeps flying/reeling even if every enemy is untargetable.
-    if (!enemies.length && w.type !== 'fishhook') return;
+    // Fishhook/Vampire keep their state machines running even if every
+    // enemy is currently untargetable (e.g. mid-bite, mid-flight).
+    if (!enemies.length && w.type !== 'fishhook' && w.type !== 'vampire') return;
 
     const baseBall = global.BVBData.getBall(w.type);
     const baseDmg = (baseBall ? baseBall.baseDamage : 10) * f.damageMult;
@@ -843,10 +885,6 @@
         } else if (w.type === 'scythe') {
           enemy.bleedStacks += 1;
           this._spawnFloat(enemy.x, enemy.y - 26, 'BLEED ×' + enemy.bleedStacks, '#c084fc', false);
-        } else if (w.type === 'vampire') {
-          w.damageBonus += 2;
-          const heal = Math.max(2, Math.round(dmg * 0.55));
-          this._healFighter(f, heal, enemy.x, enemy.y);
         } else if (w.type === 'phantom') {
           w.damageBonus += 1.5;
         }
@@ -1119,13 +1157,19 @@
       return;
     }
 
-    // 9. FISHHOOK — Bouncing hook, drag-reel along the line path
+    // 9. VAMPIRE — Roam, attach on collision/small range, bite-drain (hit-phase invincible)
+    if (w.type === 'vampire') {
+      this._updateVampire(f, w, dt);
+      return;
+    }
+
+    // 10. FISHHOOK — Bouncing hook, drag-reel along the line path
     if (w.type === 'fishhook') {
       this._updateFishhook(f, w, dt);
       return;
     }
 
-    // 10. NOVA — Orbiting Plasma Spheres That Burst & Multiply
+    // 11. NOVA — Orbiting Plasma Spheres That Burst & Multiply
     if (w.type === 'nova') {
       w.orbGrowthTimer -= dt;
       if (w.orbGrowthTimer <= 0 && w.orbs.length < 6) {
@@ -1160,6 +1204,143 @@
         }
       }
     }
+  };
+
+  ArenaEngine.prototype._vampReady = function (f, w) {
+    return w.vampState === 'cooldown' && w.vampTimer <= 0 &&
+      f.alive && !f.hookDraggedBy && f.stunTimer <= 0 && f.chillStacks <= 0;
+  };
+
+  // Attach without touching the prey: its position/velocity are never
+  // modified here or during the bite, so it is never slammed into a wall
+  // or dragged. The vampire simply sticks to its edge and follows.
+  ArenaEngine.prototype._tryVampAttach = function (f, w, prey) {
+    if (!this._vampReady(f, w)) return false;
+    if (!prey || !isTargetable(prey) || prey.team === f.team) return false;
+    w.vampSavedVx = f.vx;
+    w.vampSavedVy = f.vy;
+    w.vampState = 'bite';
+    w.vampTarget = prey;
+    w.vampTimer = 0.9;
+    w.vampTickTimer = 0.3;
+    w.vampTicks = 0;
+    w.vampOffsetAngle = Math.atan2(f.y - prey.y, f.x - prey.x);
+    w.vampAngle = Math.atan2(prey.y - f.y, prey.x - f.x);
+    w.angle = w.vampAngle;
+    refreshHitPhase(f);
+    this._attachVamp(f, w);
+    this._spawnRing(prey.x, prey.y, 6, 46, '#e11d48', 0.26);
+    this._spawnSparks(prey.x, prey.y, '#f43f5e', 12);
+    this.hitStop = Math.max(this.hitStop, 0.04);
+    if (global.BVBAudio && global.BVBAudio.vampBite) global.BVBAudio.vampBite();
+    return true;
+  };
+
+  ArenaEngine.prototype._endVamp = function (f, w) {
+    const target = w.vampTarget;
+    w.vampState = 'cooldown';
+    w.vampTimer = 2.2;
+    w.vampTarget = null;
+    w.vampTicks = 0;
+    refreshHitPhase(f);
+    if (!f.alive) return;
+    // Release at the prey's edge (no overlap, so normal collision does
+    // not shove either ball) and leave with the vampire's own velocity
+    // from before the attach: no fling, no push on the prey.
+    if (target && target.alive) {
+      const minB = WALL_PAD + this.shrinkInset + f.radius;
+      const maxB = WORLD - WALL_PAD - this.shrinkInset - f.radius;
+      const relD = target.radius + f.radius + 1;
+      f.x = clamp(target.x + Math.cos(w.vampOffsetAngle) * relD, minB, maxB);
+      f.y = clamp(target.y + Math.sin(w.vampOffsetAngle) * relD, minB, maxB);
+    }
+    if (Math.hypot(w.vampSavedVx, w.vampSavedVy) > 10) {
+      f.vx = w.vampSavedVx;
+      f.vy = w.vampSavedVy;
+    } else {
+      f.vx = Math.cos(w.vampOffsetAngle) * f.baseSpeed;
+      f.vy = Math.sin(w.vampOffsetAngle) * f.baseSpeed;
+    }
+    w.angle = Math.atan2(f.vy, f.vx);
+  };
+
+  ArenaEngine.prototype._updateVampire = function (f, w, dt) {
+    if (!f.alive) return;
+
+    // Dragged by a fishhook: no attach while dragged (bite continues).
+    if (f.hookDraggedBy && w.vampState !== 'bite') return;
+
+    if (w.vampState === 'cooldown') {
+      // Roam and bounce normally. Once the cooldown is ready, attach on
+      // body collision (handled in _resolveBallCollision) or when an
+      // enemy enters the small attach range (edge gap <= 30). No windup,
+      // no dash. Controlled (stun/slow) vampires do not attach.
+      if (w.vampTimer > 0) w.vampTimer -= dt;
+      if (this._vampReady(f, w)) {
+        let prey = null;
+        let preyGap = Infinity;
+        for (let i = 0; i < this.fighters.length; i++) {
+          const enemy = this.fighters[i];
+          if (!isTargetable(enemy) || enemy.team === f.team) continue;
+          const gap = dist(f.x, f.y, enemy.x, enemy.y) - f.radius - enemy.radius;
+          if (gap <= 30 && gap < preyGap) {
+            preyGap = gap;
+            prey = enemy;
+          }
+        }
+        if (prey) this._tryVampAttach(f, w, prey);
+      }
+      return;
+    }
+
+    if (w.vampState === 'bite') {
+      const target = w.vampTarget;
+      if (!target || !target.alive) {
+        this._endVamp(f, w);
+        return;
+      }
+      this._attachVamp(f, w);
+      w.vampTimer -= dt;
+      w.vampTickTimer -= dt;
+      while (w.vampTickTimer <= 0 && w.vampTicks < 3) {
+        w.vampTickTimer += 0.3;
+        w.vampTicks += 1;
+        if (!target.hitPhaseInvincible) {
+          const dmg = Math.round(4 * f.damageMult) + w.damageBonus;
+          this._applyDamage(f, target, dmg, { color: '#f43f5e', label: '-' + dmg, silent: true });
+          this._healFighter(f, dmg, target.x, target.y);
+          this._spawnSparks(target.x, target.y, '#e11d48', 8);
+          if (global.BVBAudio && global.BVBAudio.vampBite) global.BVBAudio.vampBite();
+        }
+        if (!target.alive) {
+          this._endVamp(f, w);
+          return;
+        }
+        this._attachVamp(f, w);
+      }
+      if (w.vampTimer <= 0 && w.vampTicks >= 3) {
+        // Completed drain: growth, +1 damage per tick from now on.
+        w.damageBonus += 1;
+        this._spawnFloat(f.x, f.y - 34, '+1 BITE DMG', '#fda4af', true);
+        this._endVamp(f, w);
+      }
+    }
+  };
+
+  ArenaEngine.prototype._attachVamp = function (f, w) {
+    const target = w.vampTarget;
+    if (!target) return;
+    // Stick to the prey's edge and follow it. Only the vampire moves;
+    // the prey's position and velocity are left exactly as they were.
+    const attachD = target.radius + f.radius * 0.55;
+    const minB = WALL_PAD + this.shrinkInset + f.radius;
+    const maxB = WORLD - WALL_PAD - this.shrinkInset - f.radius;
+    f.x = clamp(target.x + Math.cos(w.vampOffsetAngle) * attachD, minB, maxB);
+    f.y = clamp(target.y + Math.sin(w.vampOffsetAngle) * attachD, minB, maxB);
+    f.vx = target.vx;
+    f.vy = target.vy;
+    w.vampAngle = Math.atan2(target.y - f.y, target.x - f.x);
+    w.angle = w.vampAngle;
   };
 
   ArenaEngine.prototype._castHook = function (f, w) {
@@ -1559,13 +1740,6 @@
     if (attacker) {
       attacker.hitsDealt += 1;
       attacker.damageDealt += dmg;
-      // If fused with Vampire, heal from OTHER weapon's hits too!
-      if (attacker.isFusion && attacker.weapons.some(function (w) { return w.type === 'vampire'; })) {
-        if (!opts || !opts._fromVamp) {
-          const vampHeal = Math.max(1, Math.round(dmg * 0.25));
-          this._healFighter(attacker, vampHeal, victim.x, victim.y);
-        }
-      }
     }
 
     const color = (opts && opts.color) || '#ffffff';
@@ -1601,6 +1775,12 @@
         const vw = victim.weapons[wi];
         if (vw.type === 'fishhook' && vw.hookState !== 'cooldown') {
           this._endHook(victim, vw, false);
+        }
+        if (vw.type === 'vampire' && vw.vampState !== 'cooldown') {
+          vw.vampState = 'cooldown';
+          vw.vampTimer = 2.2;
+          vw.vampTarget = null;
+          refreshHitPhase(victim);
         }
       }
     }
@@ -1951,7 +2131,7 @@
       const img = f.afterimages[a];
       ctx.save();
       ctx.globalAlpha = img.alpha * 0.45;
-      ctx.fillStyle = '#818cf8';
+      ctx.fillStyle = img.color || '#818cf8';
       ctx.beginPath();
       ctx.arc(img.x, img.y, img.radius, 0, Math.PI * 2);
       ctx.fill();
@@ -2142,6 +2322,43 @@
         ctx.closePath();
         ctx.fill();
       }
+      ctx.restore();
+      return;
+    }
+
+    // Vampire: white twin fangs at the front edge (no rotating weapon).
+    // Ready to attach: faint attach-range ring + open fangs; closed on bite.
+    if (w.type === 'vampire') {
+      ctx.save();
+      const a = w.angle;
+      const fx = Math.cos(a);
+      const fy = Math.sin(a);
+      const px = -fy;
+      const py = fx;
+      if (w.vampState === 'cooldown' && w.vampTimer <= 0) {
+        ctx.strokeStyle = 'rgba(225, 29, 72, 0.28)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, r + 30, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const gap = w.vampState === 'bite' ? 5 : (w.vampTimer <= 0 ? 9 : 7);
+      const fangLen = w.vampState === 'bite' ? 12 : 14;
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = '#f43f5e';
+      ctx.shadowBlur = 9;
+      [-1, 1].forEach(function (side) {
+        const bx = f.x + fx * (r - 3) + px * side * gap;
+        const by = f.y + fy * (r - 3) + py * side * gap;
+        ctx.beginPath();
+        ctx.moveTo(bx + px * side * 4.2, by + py * side * 4.2);
+        ctx.lineTo(bx - px * side * 4.2, by - py * side * 4.2);
+        ctx.lineTo(bx + fx * fangLen - px * side * 2.5, by + fy * fangLen - py * side * 2.5);
+        ctx.closePath();
+        ctx.fill();
+      });
       ctx.restore();
       return;
     }
@@ -2354,17 +2571,6 @@
       ctx.moveTo(r, -4);
       ctx.lineTo(len + 7, 0);
       ctx.lineTo(r, 4);
-      ctx.closePath();
-      ctx.fill();
-    } else if (w.type === 'vampire') {
-      ctx.fillStyle = '#e11d48';
-      ctx.shadowColor = '#f43f5e';
-      ctx.shadowBlur = 12;
-      ctx.beginPath();
-      ctx.moveTo(r - 1, -5);
-      ctx.lineTo(len + 6, 0);
-      ctx.lineTo(r - 1, 5);
-      ctx.lineTo(r + 6, 0);
       ctx.closePath();
       ctx.fill();
     } else if (w.type === 'bow') {

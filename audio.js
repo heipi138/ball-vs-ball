@@ -393,6 +393,27 @@
     osc.stop(t + 0.05);
   }
 
+
+
+
+
+  function vampBite() {
+    const c = ensureCtx();
+    if (!c || !throttle('vampBite', 120)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(320, t);
+    osc.frequency.exponentialRampToValueAtTime(90, t + 0.16);
+    gain.gain.setValueAtTime(0.11, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.18);
+  }
+
   global.BVBAudio = {
     unlock: unlock,
     setMuted: setMuted,
@@ -414,5 +435,6 @@
     hookCast: hookCast,
     hookCatch: hookCatch,
     hookReel: hookReel,
+    vampBite: vampBite,
   };
 })(window);

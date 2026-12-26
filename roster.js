@@ -252,12 +252,12 @@
       color: '#e11d48',
       accent: '#ffe4e6',
       hp: 118,
-      speed: 232,
+      speed: 220,
       radius: 23,
       baseDamage: 11,
       weaponType: 'vampire',
-      abilityName: 'Crimson Drain',
-      abilityDesc: 'Siphons 55% of all damage dealt as healing + gains +2 DMG per strike.',
+      abilityName: 'Crimson Latch',
+      abilityDesc: 'Latches on by collision or close range: drains 4 HP x3 while invincible, without pushing its prey. Each full drain +1 bite DMG.',
       tag: 'Lifesteal',
     },
 
@@ -488,7 +488,7 @@
         glyph = '<path d="M22 10c-6.5 0-10 4.5-10 11v12l3.5-2.8 3.2 2.8 3.3-2.8 3.3 2.8 3.2-2.8 3.5 2.8V21c0-6.5-3.5-11-10-11z" fill="' + c + '" fill-opacity="0.45" stroke="' + a + '" stroke-width="2"/><circle cx="18.5" cy="20" r="2" fill="' + a + '"/><circle cx="25.5" cy="20" r="2" fill="' + a + '"/>';
         break;
       case 'vampire':
-        glyph = '<path d="M22 9c-4 6.5-9 11.2-9 16.5a9 9 0 0 0 18 0C31 20.2 26 15.5 22 9z" fill="' + c + '" stroke="' + a + '" stroke-width="2"/><path d="M18 22l2 4 2-4m2 0l2 4 2-4" stroke="' + a + '" stroke-width="1.8" fill="none"/>';
+        glyph = '<path d="M13 10l4.5 15L22 14l4.5 11L31 10l-3.5 4h-11z" fill="' + a + '" stroke="' + c + '" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 30c2.5 3 5.5 4.5 8 4.5S27.5 33 30 30" fill="none" stroke="' + c + '" stroke-width="2.4" stroke-linecap="round"/>';
         break;
       case 'conductor':
         glyph = '<polygon points="24,8 13,23 21,23 19,36 31,20 23,20" fill="' + c + '" stroke="' + a + '" stroke-width="1.8" stroke-linejoin="round"/>';
