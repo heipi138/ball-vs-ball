@@ -1,5 +1,5 @@
 /**
- * BALL VS BALL: FUSION ARENA — Pure Web Audio API Synthesizer
+ * BALL VS BALL: 融合竞技场 — Pure Web Audio API Synthesizer
  * Zero external audio assets; unlocks cleanly on first user tap.
  */
 (function (global) {

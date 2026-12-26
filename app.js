@@ -1,5 +1,5 @@
 /**
- * BALL VS BALL: FUSION ARENA — App Controller & LocalStorage State
+ * BALL VS BALL: 融合竞技场 — App Controller & LocalStorage State
  */
 (function (global) {
   'use strict';
@@ -93,8 +93,8 @@
     $('hud-coins').textContent = String(state.coins);
     $('hud-streak').textContent = String(state.streak);
     $('btn-mute').textContent = state.muted ? '🔇' : '🔊';
-    $('pity-epic').textContent = 'Epic+ Pity: ' + state.pityEpic + ' / 5';
-    $('pity-leg').textContent = 'Legendary+ Pity: ' + state.pityLeg + ' / 12';
+    $('pity-epic').textContent = '史诗保底： ' + state.pityEpic + ' / 5';
+    $('pity-leg').textContent = '传说保底： ' + state.pityLeg + ' / 12';
 
     const b1 = $('btn-roll-1');
     const b3 = $('btn-roll-3');
@@ -155,35 +155,35 @@
     $('hud-timer').classList.remove('sudden');
 
     if (ui.tab === 'battle') {
-      $('stage-idle-text').textContent = ui.battleSub === '2v2' ? 'PICK 2 BALLS FOR 2v2 BRAWL' : 'PICK YOUR FIGHTER TO START';
+      $('stage-idle-text').textContent = ui.battleSub === '2v2' ? '选择2个球进行2v2混战' : '选择斗士开始';
       const picks = ui.battleSelected.length ? ui.battleSelected : [ui.battleDraft[0] ? ui.battleDraft[0].id : 'sword'];
       const specA = Data.createFighterSpec([picks[0]], state.unlocked);
       $('hud-name-a').textContent = specA.name;
       $('hud-hp-a').textContent = specA.hp;
-      $('hud-name-b').textContent = 'AI Rival';
+      $('hud-name-b').textContent = 'AI对手';
       $('hud-hp-b').textContent = '??';
       engine.startIdleDemo([specA]);
     } else if (ui.tab === 'fusion') {
-      $('stage-idle-text').textContent = 'SELECT 2 BALLS TO FUSE';
+      $('stage-idle-text').textContent = '选择2个球融合';
       if (ui.fusionSelected.length === 2) {
         const fused = Data.createFighterSpec(ui.fusionSelected, state.unlocked);
         $('hud-name-a').textContent = fused.name;
         $('hud-hp-a').textContent = fused.hp;
-        $('hud-name-b').textContent = 'Fused Boss';
+        $('hud-name-b').textContent = '融合Boss';
         $('hud-hp-b').textContent = '??';
         engine.startIdleDemo([fused]);
       } else {
         const preview = ui.fusionSelected.length === 1
           ? [Data.createFighterSpec([ui.fusionSelected[0]], state.unlocked)]
           : [Data.createFighterSpec(['vampire', 'laser'], state.unlocked)];
-        $('hud-name-a').textContent = ui.fusionSelected.length === 1 ? preview[0].name : 'Fusion Preview';
+        $('hud-name-a').textContent = ui.fusionSelected.length === 1 ? preview[0].name : '融合预览';
         $('hud-hp-a').textContent = preview[0].hp;
-        $('hud-name-b').textContent = 'Fused Boss';
+        $('hud-name-b').textContent = '融合Boss';
         $('hud-hp-b').textContent = '??';
         engine.startIdleDemo(preview);
       }
     } else if (ui.tab === 'sandbox') {
-      $('stage-idle-text').textContent = 'SANDBOX — TAP LAUNCH FIGHT';
+      $('stage-idle-text').textContent = '沙盒——点击开始对战';
       const specs = getSandboxSpecs();
       $('hud-name-a').textContent = specs.specA.name;
       $('hud-hp-a').textContent = specs.specA.hp;
@@ -206,13 +206,13 @@
     const pool = isDraft ? ui.battleDraft : getUnlockedList();
 
     $('battle-instruction').textContent = isDraft
-      ? (needed === 1 ? 'Pick 1 of 3 random balls (any rarity!)' : 'Pick 2 of 4 random balls for your team')
-      : (needed === 1 ? 'Pick any ball from your unlocked roster' : 'Pick 2 balls from your unlocked roster');
+      ? (needed === 1 ? '从3个随机球中选1个（任意稀有度！）' : '从4个随机球中为队伍选2个')
+      : (needed === 1 ? '从已解锁图鉴中任选一球' : '从已解锁图鉴中选2个球');
 
     const rerollBtn = $('btn-reroll-battle');
     rerollBtn.classList.toggle('hidden', !isDraft);
     rerollBtn.disabled = ui.battleRerollUsed;
-    rerollBtn.textContent = ui.battleRerollUsed ? '🎲 Reroll Used' : '🎲 Reroll (1 Free)';
+    rerollBtn.textContent = ui.battleRerollUsed ? '🎲 已重抽' : '🎲 重抽（免费1次）';
 
     const grid = $('battle-cards');
     grid.className = 'draft-grid' + (isDraft ? (needed === 2 ? ' draft-grid-4' : '') : ' collection-pick');
@@ -256,13 +256,13 @@
     const teamBar = $('battle-team-bar');
     teamBar.classList.toggle('hidden', needed !== 2);
     if (needed === 2) {
-      $('slot-2v2-0').textContent = 'Slot 1: ' + (ui.battleSelected[0] ? Data.getBall(ui.battleSelected[0]).name : '—');
-      $('slot-2v2-1').textContent = 'Slot 2: ' + (ui.battleSelected[1] ? Data.getBall(ui.battleSelected[1]).name : '—');
+      $('slot-2v2-0').textContent = '槽位1： ' + (ui.battleSelected[0] ? Data.getBall(ui.battleSelected[0]).name : '—');
+      $('slot-2v2-1').textContent = '槽位2： ' + (ui.battleSelected[1] ? Data.getBall(ui.battleSelected[1]).name : '—');
     }
 
     const fightBtn = $('btn-fight-battle');
     fightBtn.disabled = ui.battleSelected.length !== needed;
-    fightBtn.textContent = needed === 2 ? '⚔️ START 2v2 BRAWL!' : '⚔️ FIGHT!';
+    fightBtn.textContent = needed === 2 ? '⚔️ 开始2v2混战！' : '⚔️ 开战！';
   }
 
   function launchBattleMatch() {
@@ -300,17 +300,17 @@
     const rerollBtn = $('btn-reroll-fusion');
     rerollBtn.classList.toggle('hidden', !isDraft);
     rerollBtn.disabled = ui.fusionRerollUsed;
-    rerollBtn.textContent = ui.fusionRerollUsed ? '🎲 Reroll Used' : '🎲 Reroll (1 Free)';
+    rerollBtn.textContent = ui.fusionRerollUsed ? '🎲 已重抽' : '🎲 重抽（免费1次）';
 
     const s0 = ui.fusionSelected[0] ? Data.getBall(ui.fusionSelected[0]) : null;
     const s1 = ui.fusionSelected[1] ? Data.getBall(ui.fusionSelected[1]) : null;
     $('fusion-slot-0').classList.toggle('filled', Boolean(s0));
     $('fusion-slot-1').classList.toggle('filled', Boolean(s1));
-    $('fusion-slot-0-name').textContent = s0 ? s0.name : 'Tap below';
-    $('fusion-slot-1-name').textContent = s1 ? s1.name : 'Tap below';
+    $('fusion-slot-0-name').textContent = s0 ? s0.name : '点击下方选择';
+    $('fusion-slot-1-name').textContent = s1 ? s1.name : '点击下方选择';
     $('fusion-preview-label').textContent = (s0 && s1)
       ? ('Hybrid: ' + s0.name + ' + ' + s1.name)
-      : 'Pick 2 different balls to combine weapons!';
+      : '选2个不同的球组合武器！';
 
     const grid = $('fusion-cards');
     grid.className = 'draft-grid ' + (isDraft ? 'draft-grid-4' : 'collection-pick');
@@ -466,7 +466,7 @@
         '<span class="num">' + f.hp + '/' + f.maxHp + '</span>' +
         '</div>' +
         '<div class="live-hp-track"><div class="live-hp-fill" style="width:' + pct + '%;background:' + (pct > 45 ? '#4ade80' : pct > 20 ? '#fbbf24' : '#f43f5e') + '"></div></div>' +
-        '<div class="live-card-meta"><span>DMG: ' + f.damageDealt + '</span><span>' + (statusBits.join(' · ') || ('Hits: ' + f.hitsDealt)) + '</span></div>';
+        '<div class="live-card-meta"><span>伤害：' + f.damageDealt + '</span><span>' + (statusBits.join(' · ') || ('命中：' + f.hitsDealt)) + '</span></div>';
       wrap.appendChild(card);
     });
   }
@@ -494,19 +494,19 @@
     }
 
     const tag = $('result-tag');
-    tag.textContent = isSandbox ? 'SANDBOX COMPLETE' : (won ? 'VICTORY' : 'DEFEAT');
+    tag.textContent = isSandbox ? '沙盒对战结束' : (won ? '胜利' : '失败');
     tag.className = 'result-tag' + (won || isSandbox ? '' : ' lose');
 
     $('result-title').textContent = summary.winnerTeam === 0
-      ? (isSandbox ? 'BLUE SIDE WINS!' : 'YOU WON!')
-      : (summary.winnerTeam === 1 ? (isSandbox ? 'RED SIDE WINS!' : 'KNOCKED OUT!') : 'DOUBLE K.O.!');
-    $('result-sub').textContent = 'Finished in ' + summary.elapsed.toFixed(1) + 's' + (state.streak > 1 && won && !isSandbox ? ' · 🔥 ' + state.streak + ' Win Streak!' : '');
+      ? (isSandbox ? '蓝方获胜！' : '你赢了！')
+      : (summary.winnerTeam === 1 ? (isSandbox ? '红方获胜！' : '被击倒！') : '双双击倒！');
+    $('result-sub').textContent = '用时 ' + summary.elapsed.toFixed(1) + 's' + (state.streak > 1 && won && !isSandbox ? ' · 🔥 ' + state.streak + ' 连胜！' : '');
 
     const rewardEl = $('result-reward');
     if (isSandbox) {
-      rewardEl.textContent = 'Free Sandbox Match';
+      rewardEl.textContent = '免费沙盒对战';
     } else {
-      rewardEl.textContent = '+' + coinsEarned + ' Coins' + (won && state.streak > 1 ? ' (Streak Bonus!)' : '');
+      rewardEl.textContent = '+' + coinsEarned + ' 金币' + (won && state.streak > 1 ? '（连胜奖励！）' : '');
     }
 
     const statsEl = $('result-stats');
@@ -520,7 +520,7 @@
       statsEl.appendChild(row);
     });
 
-    $('btn-next-round').textContent = isSandbox ? 'Edit Matchup' : 'Next Round';
+    $('btn-next-round').textContent = isSandbox ? '修改对阵' : '下一局';
     $('result-overlay').classList.remove('hidden');
   }
 
@@ -595,7 +595,7 @@
       card.style.animationDelay = (idx * 0.1) + 's';
       card.innerHTML =
         (res.isNew
-          ? '<span class="roll-badge-new">NEW!</span>'
+          ? '<span class="roll-badge-new">新！</span>'
           : '<span class="roll-badge-dupe">LV.' + res.level + ' · +' + res.refund + 'c</span>') +
         Data.getBallSvg(res.ball.id, 56) +
         '<span class="rarity-pill" style="background:' + res.rarity.bg + ';color:' + res.rarity.color + '">' + res.rarity.label + '</span>' +
@@ -608,7 +608,7 @@
   // ===================== COLLECTION =====================
   function renderCollection() {
     const unlockedCount = Object.keys(state.unlocked).length;
-    $('collection-count').textContent = 'Unlocked ' + unlockedCount + ' / ' + Data.ROSTER.length + ' · Duplicates boost +5% stats!';
+    $('collection-count').textContent = '已解锁 ' + unlockedCount + ' / ' + Data.ROSTER.length + ' · 重复球属性+5%！';
 
     const grid = $('collection-grid');
     grid.innerHTML = '';
@@ -652,14 +652,14 @@
       '<h2 id="ball-modal-name" style="margin:0">' + ball.name + '</h2>' +
       '<span class="rarity-pill" style="background:' + rar.bg + ';color:' + rar.color + '">' + rar.label + (owned ? ' · Lv.' + lv : ' · Locked') + '</span>' +
       '</div></div>' +
-      '<button type="button" class="icon-btn" data-close-modal="modal-ball" aria-label="Close">✕</button>' +
+      '<button type="button" class="icon-btn" data-close-modal="modal-ball" aria-label="关闭">✕</button>' +
       '</div>' +
       '<div class="detail-stats-grid">' +
       '<div class="detail-stat"><small>HP</small><strong class="num">' + Math.round(ball.hp * mult) + '</strong></div>' +
-      '<div class="detail-stat"><small>BASE DMG</small><strong class="num">' + Math.round(ball.baseDamage * mult) + '</strong></div>' +
-      '<div class="detail-stat"><small>SPEED</small><strong class="num">' + ball.speed + '</strong></div>' +
+      '<div class="detail-stat"><small>基础伤害</small><strong class="num">' + Math.round(ball.baseDamage * mult) + '</strong></div>' +
+      '<div class="detail-stat"><small>速度</small><strong class="num">' + ball.speed + '</strong></div>' +
       '</div>' +
-      '<p style="margin:0 0 4px;font-weight:800;font-size:0.86rem;color:' + rar.color + '">Ability: ' + ball.abilityName + '</p>' +
+      '<p style="margin:0 0 4px;font-weight:800;font-size:0.86rem;color:' + rar.color + '">技能：' + ball.abilityName + '</p>' +
       '<p class="helper-text" style="margin:0 0 14px;line-height:1.45;color:#cbd5e1">' + ball.abilityDesc + '</p>' +
       '<button type="button" id="btn-test-in-sandbox" class="btn btn-primary btn-block">' + (owned ? '⚔️ Test in Sandbox' : '🧪 Preview in Sandbox') + '</button>';
 
@@ -688,7 +688,7 @@
   function renderRedeemedChips() {
     const wrap = $('redeemed-list');
     if (!state.redeemedCodes.length) {
-      wrap.innerHTML = '<span class="helper-text">None yet — try JARVIS, FUSION, ANDY, or SPIDER!</span>';
+      wrap.innerHTML = '<span class="helper-text">暂无——试试 JARVIS、FUSION、ANDY 或 SPIDER！</span>';
       return;
     }
     wrap.innerHTML = state.redeemedCodes.map(function (c) {
@@ -700,18 +700,18 @@
     const code = String(raw || '').trim().toUpperCase();
     const fb = $('code-feedback');
     if (!code) {
-      fb.textContent = 'Enter a code first.';
+      fb.textContent = '请先输入兑换码。';
       fb.className = 'code-feedback err';
       return;
     }
     const entry = Data.REDEEM_CODES[code];
     if (!entry) {
-      fb.textContent = 'Invalid code "' + code + '". Try JARVIS, FUSION, ANDY, or SPIDER!';
+      fb.textContent = '无效兑换码 "' + code + '"。试试 JARVIS、FUSION、ANDY 或 SPIDER！';
       fb.className = 'code-feedback err';
       return;
     }
     if (state.redeemedCodes.indexOf(code) >= 0) {
-      fb.textContent = 'Code ' + code + ' was already claimed!';
+      fb.textContent = '兑换码 ' + code + ' 已领取过了！';
       fb.className = 'code-feedback err';
       return;
     }
@@ -794,7 +794,7 @@
       });
     });
 
-    // Battle source (Draft / My Balls)
+    // Battle source (Draft / 我的小球)
     document.querySelectorAll('[data-source]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         Audio.uiClick();

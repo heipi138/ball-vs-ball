@@ -1,5 +1,5 @@
 /**
- * BALL VS BALL: FUSION ARENA — 60fps HTML5 Canvas Auto-Battle Physics Engine
+ * BALL VS BALL: 融合竞技场 — 60fps HTML5 Canvas Auto-Battle Physics Engine
  */
 (function (global) {
   'use strict';
@@ -453,12 +453,12 @@
         targetX: WORLD * 0.25,
         targetY: WORLD * 0.5,
       };
-      this.bannerText = 'FUSION ACTIVATE!';
+      this.bannerText = '融合启动！';
       this.bannerTimer = 1.05;
       if (global.BVBAudio) global.BVBAudio.fusion();
     } else {
       this.fusionIntro = null;
-      this.bannerText = this.mode === '2v2' ? '2v2 BRAWL!' : 'FIGHT!';
+      this.bannerText = this.mode === '2v2' ? '2v2混战！' : '开战！';
       this.bannerTimer = 0.85;
     }
 
@@ -559,7 +559,7 @@
     // Sudden death trigger
     if (!this.suddenDeath && this.elapsed >= SUDDEN_DEATH_TIME) {
       this.suddenDeath = true;
-      this.bannerText = 'SUDDEN DEATH!';
+      this.bannerText = '决胜时刻！';
       this.bannerTimer = 1.6;
       this.shake = 6;
       if (global.BVBAudio) global.BVBAudio.suddenDeath();
@@ -619,7 +619,7 @@
     if (!teamAAlive || !teamBAlive) {
       this.finished = true;
       const winnerTeam = teamAAlive ? 0 : (teamBAlive ? 1 : -1);
-      this.bannerText = winnerTeam === 0 ? 'VICTORY!' : (winnerTeam === 1 ? 'DEFEAT!' : 'DOUBLE KO!');
+      this.bannerText = winnerTeam === 0 ? '胜利!' : (winnerTeam === 1 ? '失败!' : '双双击倒！');
       this.bannerTimer = 3.0;
       if (global.BVBAudio) global.BVBAudio.ko(winnerTeam === 0);
       this._emitHud(true);
@@ -762,7 +762,7 @@
       if (global.BVBAudio) global.BVBAudio.wallBounce();
       if (f.wallSlamBonus > 0) {
         f.wallSlamBonus = 0;
-        this._applyDamage(null, f, 8, { color: '#fb923c', label: 'WALL SLAM -8!' });
+        this._applyDamage(null, f, 8, { color: '#fb923c', label: '撞墙 -8！' });
         this.shake = Math.max(this.shake, 5);
       }
       if (this.suddenDeath && f.wallBurnCooldown <= 0) {
@@ -914,7 +914,7 @@
           const my = (sa.y2 + sb.y2) * 0.5;
           this._spawnSparks(mx, my, '#fef08a', 14);
           this._spawnRing(mx, my, 4, 28, '#fef08a', 0.2);
-          this._spawnFloat(mx, my - 10, 'PARRY!', '#fef08a', true);
+          this._spawnFloat(mx, my - 10, '格挡！', '#fef08a', true);
           this.hitStop = 0.04;
           this.shake = Math.max(this.shake, 4.2);
 
@@ -1016,7 +1016,7 @@
             dmg += Math.round(14 * f.damageMult);
             heavy = true;
             this._spawnRing(enemy.x, enemy.y, 8, 62, '#67e8f9', 0.28);
-            this._spawnFloat(enemy.x, enemy.y - 28, 'SHATTER!', '#67e8f9', true);
+            this._spawnFloat(enemy.x, enemy.y - 28, '碎冰！', '#67e8f9', true);
           }
         } else if (w.type === 'scythe') {
           enemy.bleedStacks += 1;
@@ -1047,10 +1047,10 @@
             f.y = clamp(f.y + Math.sin(ang) * blinkDist, minB, maxB);
             f.invulnTimer = 0.55;
             this._spawnRing(f.x, f.y, 6, 42, '#818cf8', 0.25);
-            this._spawnFloat(f.x, f.y - 26, 'BLINK!', '#a5b4fc', false);
+            this._spawnFloat(f.x, f.y - 26, '闪烁！', '#a5b4fc', false);
             if (dist(f.x, f.y, target.x, target.y) < 76) {
               const crit = Math.round((baseDmg + w.damageBonus) * 1.25);
-              this._applyDamage(f, target, crit, { color: '#818cf8', label: 'CRIT -' + crit });
+              this._applyDamage(f, target, crit, { color: '#818cf8', label: '暴击 -' + crit });
             }
           }
         }
@@ -1125,7 +1125,7 @@
       return;
     }
 
-    // 4. CANNON — Explosive AoE Shells + Recoil Dash
+    // 4. CANNON — 范围爆炸 Shells + Recoil Dash
     if (w.type === 'cannon') {
       w.fireTimer -= dt;
       if (w.fireTimer <= 0) {
@@ -1156,7 +1156,7 @@
       return;
     }
 
-    // 5. CONDUCTOR — Chain Lightning & Periodic Shock
+    // 5. CONDUCTOR — 连锁闪电 & Periodic Shock
     if (w.type === 'conductor') {
       w.specialTimer -= dt;
       if (w.specialTimer <= 0) {
@@ -1217,8 +1217,8 @@
             maxLife: 0.65,
             color: '#f97316',
           });
-          this._applyDamage(f, target, dmg, { color: '#f97316', label: 'YANK -' + dmg });
-          this._spawnFloat(target.x, target.y - 30, 'STUN!', '#fdba74', true);
+          this._applyDamage(f, target, dmg, { color: '#f97316', label: '拉扯 -' + dmg });
+          this._spawnFloat(target.x, target.y - 30, '眩晕！', '#fdba74', true);
           if (global.BVBAudio) global.BVBAudio.clang();
         }
       }
@@ -1323,7 +1323,7 @@
       if (w.orbGrowthTimer <= 0 && w.orbs.length < 6) {
         w.orbGrowthTimer = 4.2;
         w.orbs.push({ active: true, respawn: 0 });
-        this._spawnFloat(f.x, f.y - 30, '+1 NOVA ORB!', '#f0abfc', true);
+        this._spawnFloat(f.x, f.y - 30, '+1 新星球！', '#f0abfc', true);
       }
       const orbitR = f.radius + 26;
       for (let idx = 0; idx < w.orbs.length; idx++) {
@@ -2066,7 +2066,7 @@
               p.color = '#60a5fa';
               tw.damageBonus += 2;
               this._spawnSparks(p.x, p.y, '#93c5fd', 12);
-              this._spawnFloat(target.x, target.y - 26, 'REFLECT!', '#60a5fa', true);
+              this._spawnFloat(target.x, target.y - 26, '反弹！', '#60a5fa', true);
               if (global.BVBAudio) global.BVBAudio.clang();
               reflected = true;
               break;
@@ -2157,7 +2157,7 @@
     if (!victim.alive) return;
     if (victim.hitPhaseInvincible) return; // hit phase: no damage from any source
     if (victim.invulnTimer > 0 && attacker) {
-      this._spawnFloat(victim.x, victim.y - 22, 'DODGE', '#a5b4fc', false);
+      this._spawnFloat(victim.x, victim.y - 22, '闪避', '#a5b4fc', false);
       return;
     }
     const dmg = Math.max(1, Math.round(amount));
@@ -2658,7 +2658,7 @@
       ctx.restore();
     }
 
-    // Center Banner (FIGHT! / FUSION ACTIVATE! / SUDDEN DEATH! / VICTORY!)
+    // Center Banner (FIGHT! / 融合启动！ / 决胜时刻！ / 胜利!)
     if (this.bannerTimer > 0 && this.bannerText) {
       ctx.save();
       const alpha = Math.min(1, this.bannerTimer * 2.2);
