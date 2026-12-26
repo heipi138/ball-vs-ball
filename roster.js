@@ -59,7 +59,7 @@
   };
 
   /**
-   * All 18 playable balls across 5 rarities.
+   * All 19 playable balls across 5 rarities.
    * Starter unlocked: sword, spear, shield, bow.
    */
   const ROSTER = [
@@ -328,6 +328,23 @@
       tag: 'Drag Control',
     },
 
+    {
+      id: 'spider',
+      name: 'Spider',
+      rarity: 'legendary',
+      starter: false,
+      color: '#6d28d9',
+      accent: '#e9d5ff',
+      hp: 112,
+      speed: 238,
+      radius: 22,
+      baseDamage: 8,
+      weaponType: 'spider',
+      abilityName: 'Web Weave',
+      abilityDesc: 'Every wall bounce leaves an anchor; each strand runs from its anchor to the spider, and enemies touching a strand take ticking damage per strand. More anchors, denser fan.',
+      tag: 'Web Control',
+    },
+
     // === MYTHIC ===
     {
       id: 'laser',
@@ -501,6 +518,9 @@
         break;
       case 'fishhook':
         glyph = '<path d="M30 8v14a8 8 0 1 1-8-8" fill="none" stroke="' + a + '" stroke-width="3" stroke-linecap="round"/><polygon points="22,8 17,15 27,15" fill="' + c + '"/><line x1="30" y1="8" x2="36" y2="8" stroke="' + c + '" stroke-width="2.2" stroke-linecap="round"/>';
+        break;
+      case 'spider':
+        glyph = '<g stroke="' + c + '" stroke-width="2.4" stroke-linecap="round"><path d="M16 16L8 10M15 22H6M16 28l-8 6M28 16l8-6M29 22h9M28 28l8 6"/></g><circle cx="22" cy="22" r="8.5" fill="' + c + '"/><circle cx="19" cy="20" r="2" fill="' + a + '"/><circle cx="25" cy="20" r="2" fill="' + a + '"/>';
         break;
       case 'laser':
         glyph = '<line x1="9" y1="33" x2="35" y2="11" stroke="' + c + '" stroke-width="6" stroke-linecap="round" stroke-opacity="0.45"/><line x1="9" y1="33" x2="35" y2="11" stroke="' + a + '" stroke-width="2.6" stroke-linecap="round"/><circle cx="33" cy="13" r="4" fill="' + c + '"/>';

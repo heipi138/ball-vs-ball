@@ -74,6 +74,51 @@
     return Boolean(w && w.vampState === 'bite');
   }
 
+  // Closest points between two segments; returns {d, x, y} where
+  // (x,y) is the closest point on the SECOND segment.
+  function segmentSegmentClosest(p1x, p1y, p2x, p2y, p3x, p3y, p4x, p4y) {
+    const d1x = p2x - p1x, d1y = p2y - p1y;
+    const d2x = p4x - p3x, d2y = p4y - p3y;
+    const rx = p1x - p3x, ry = p1y - p3y;
+    const a = d1x * d1x + d1y * d1y;
+    const e = d2x * d2x + d2y * d2y;
+    const f = d2x * rx + d2y * ry;
+    let sc, tc;
+    if (a <= 1e-9 && e <= 1e-9) { sc = 0; tc = 0; }
+    else if (a <= 1e-9) { sc = 0; tc = clamp(f / e, 0, 1); }
+    else {
+      const c = d1x * rx + d1y * ry;
+      if (e <= 1e-9) { tc = 0; sc = clamp(-c / a, 0, 1); }
+      else {
+        const b = d1x * d2x + d1y * d2y;
+        const denom = a * e - b * b;
+        sc = denom > 1e-9 ? clamp((b * f - c * e) / denom, 0, 1) : 0;
+        tc = (b * sc + f) / e;
+        if (tc < 0) { tc = 0; sc = clamp(-c / a, 0, 1); }
+        else if (tc > 1) { tc = 1; sc = clamp((b - c) / a, 0, 1); }
+      }
+    }
+    const cx = p1x + d1x * sc, cy = p1y + d1y * sc;
+    const dx2 = p3x + d2x * tc, dy2 = p3y + d2y * tc;
+    return { d: Math.hypot(cx - dx2, cy - dy2), x: dx2, y: dy2 };
+  }
+
+  function spiderWeapon(f) {
+    for (let i = 0; i < f.weapons.length; i++) {
+      if (f.weapons[i].type === 'spider') return f.weapons[i];
+    }
+    return null;
+  }
+
+  function closestPointOnSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq === 0 ? 0 : ((px - x1) * dx + (py - y1) * dy) / lenSq;
+    t = clamp(t, 0, 1);
+    return { x: x1 + t * dx, y: y1 + t * dy };
+  }
+
   function isTargetable(f) {
     return f.alive && !f.hitPhaseInvincible;
   }
@@ -138,6 +183,11 @@
       vampOffsetAngle: 0,
       vampSavedVx: 0,
       vampSavedVy: 0,
+      // Spider web: wall anchors, each strand runs from its anchor
+      // straight to the spider's body (fan converging on the spider).
+      // Anchors never expire, no cap; strands vanish on death.
+      webAnchors: [],
+      webAnchorColor: '#6d28d9',
     };
   }
 
@@ -175,7 +225,21 @@
     const angle = team === 0 ? (Math.random() - 0.5) * 1.1 : Math.PI + (Math.random() - 0.5) * 1.1;
     const spd = spec.speed;
     const weapons = spec.weapons.map(function (wt, idx) {
-      return makeWeaponState(wt, idx, spec.weapons.length);
+      const w = makeWeaponState(wt, idx, spec.weapons.length);
+      // Two spiders: anchor color tells webs apart (deep vs light purple)
+      if (wt === 'spider') {
+        w.webAnchorColor = team === 0 ? '#6d28d9' : '#c084fc';
+        // Opening strand: one anchor pre-set on the nearest wall
+        const walls = [
+          { d: x - WALL_PAD, x: WALL_PAD, y: y },
+          { d: WORLD - WALL_PAD - x, x: WORLD - WALL_PAD, y: y },
+          { d: y - WALL_PAD, x: x, y: WALL_PAD },
+          { d: WORLD - WALL_PAD - y, x: x, y: WORLD - WALL_PAD },
+        ];
+        walls.sort(function (p, q) { return p.d - q.d; });
+        w.webAnchors.push({ x: walls[0].x, y: walls[0].y, litUntil: 0, touch: {} });
+      }
+      return w;
     });
     return {
       uid: 'f_' + team + '_' + index + '_' + Math.floor(Math.random() * 1e6),
@@ -189,6 +253,8 @@
       rarity: spec.rarity,
       x: x,
       y: y,
+      prevX: x,
+      prevY: y,
       vx: Math.cos(angle) * spd,
       vy: Math.sin(angle) * spd,
       radius: spec.radius,
@@ -470,6 +536,13 @@
 
     const alive = this.fighters.filter(function (f) { return f.alive; });
 
+    // Frame-start positions (spider strand crossing tests use the
+    // movement trajectory segment prev -> current)
+    for (let i = 0; i < alive.length; i++) {
+      alive[i].prevX = alive[i].x;
+      alive[i].prevY = alive[i].y;
+    }
+
     // Update each fighter
     for (let i = 0; i < alive.length; i++) {
       this._updateFighter(alive[i], dt);
@@ -498,6 +571,9 @@
         this._updateWeaponCombat(f, f.weapons[wIdx], dt);
       }
     }
+
+    // Spider webs tick even while the spider is controlled (not dead)
+    this._updateSpiderWebs(dt);
 
     // Update projectiles & tethers
     this._updateProjectiles(dt);
@@ -627,13 +703,18 @@
     const minB = WALL_PAD + this.shrinkInset + f.radius;
     const maxB = WORLD - WALL_PAD - this.shrinkInset - f.radius;
     let hitWall = false;
+    let anchorX = f.x;
+    let anchorY = f.y;
 
-    if (f.x < minB) { f.x = minB; f.vx = Math.abs(f.vx) * 1.02; hitWall = true; }
-    else if (f.x > maxB) { f.x = maxB; f.vx = -Math.abs(f.vx) * 1.02; hitWall = true; }
-    if (f.y < minB) { f.y = minB; f.vy = Math.abs(f.vy) * 1.02; hitWall = true; }
-    else if (f.y > maxB) { f.y = maxB; f.vy = -Math.abs(f.vy) * 1.02; hitWall = true; }
+    if (f.x < minB) { f.x = minB; f.vx = Math.abs(f.vx) * 1.02; hitWall = true; anchorX = WALL_PAD + this.shrinkInset; }
+    else if (f.x > maxB) { f.x = maxB; f.vx = -Math.abs(f.vx) * 1.02; hitWall = true; anchorX = WORLD - WALL_PAD - this.shrinkInset; }
+    if (f.y < minB) { f.y = minB; f.vy = Math.abs(f.vy) * 1.02; hitWall = true; anchorY = WALL_PAD + this.shrinkInset; }
+    else if (f.y > maxB) { f.y = maxB; f.vy = -Math.abs(f.vy) * 1.02; hitWall = true; anchorY = WORLD - WALL_PAD - this.shrinkInset; }
 
     if (hitWall) {
+      // Spider weaves on every wall bounce (also while controlled:
+      // stun/slow only change speed, the bounce still anchors)
+      this._spiderWallAnchor(f, anchorX, anchorY);
       this._spawnSparks(f.x, f.y, this.suddenDeath ? '#f43f5e' : f.color, 5);
       if (global.BVBAudio) global.BVBAudio.wallBounce();
       if (f.wallSlamBonus > 0) {
@@ -683,6 +764,8 @@
           const desired = Math.atan2(target.y - f.y, target.x - f.x);
           w.angle += angleDiff(w.angle, desired) * Math.min(1, dt * 8);
         }
+      } else if (w.type === 'spider') {
+        if (Math.hypot(f.vx, f.vy) > 10) w.angle = Math.atan2(f.vy, f.vx);
       } else if (w.type === 'vampire') {
         if (w.vampState === 'cooldown') {
           if (Math.hypot(f.vx, f.vy) > 10) w.angle = Math.atan2(f.vy, f.vx);
@@ -807,7 +890,7 @@
     });
     // Fishhook/Vampire keep their state machines running even if every
     // enemy is currently untargetable (e.g. mid-bite, mid-flight).
-    if (!enemies.length && w.type !== 'fishhook' && w.type !== 'vampire') return;
+    if (!enemies.length && w.type !== 'fishhook' && w.type !== 'vampire' && w.type !== 'spider') return;
 
     const baseBall = global.BVBData.getBall(w.type);
     const baseDmg = (baseBall ? baseBall.baseDamage : 10) * f.damageMult;
@@ -1169,6 +1252,12 @@
       return;
     }
 
+    // 11. SPIDER — No weapon damage; wall anchors fan strands to its
+    // body, ticking in _updateSpiderWebs (runs even while controlled).
+    if (w.type === 'spider') {
+      return;
+    }
+
     // 11. NOVA — Orbiting Plasma Spheres That Burst & Multiply
     if (w.type === 'nova') {
       w.orbGrowthTimer -= dt;
@@ -1527,6 +1616,18 @@
           target.y = wp.y;
           remaining -= d;
           w.reelIndex += 1;
+          // Dragged spider still weaves: each reel bounce waypoint is a
+          // wall hit, so it leaves an anchor there.
+          if (w.reelIndex < w.reelPath.length) {
+            const ins = WALL_PAD + this.shrinkInset;
+            const nearWall = wp.x <= ins + 12 || wp.x >= WORLD - ins - 12 ||
+              wp.y <= ins + 12 || wp.y >= WORLD - ins - 12;
+            if (nearWall) {
+              this._spiderWallAnchor(target,
+                clamp(wp.x, ins, WORLD - ins) === wp.x && wp.x > ins + 12 && wp.x < WORLD - ins - 12 ? wp.x : (wp.x <= WORLD / 2 ? ins : WORLD - ins),
+                clamp(wp.y, ins, WORLD - ins) === wp.y && wp.y > ins + 12 && wp.y < WORLD - ins - 12 ? wp.y : (wp.y <= WORLD / 2 ? ins : WORLD - ins));
+            }
+          }
         } else {
           target.x += (dx / d) * remaining;
           target.y += (dy / d) * remaining;
@@ -1545,6 +1646,97 @@
       target.vx = 0;
       target.vy = 0;
       w.angle = Math.atan2(target.y - f.y, target.x - f.x);
+    }
+  };
+
+  // Spider: leave a wall anchor at a wall impact point. Each anchor
+  // holds one strand running straight to the spider's body; strands
+  // fan out from the spider and follow it live. No-op for non-spiders.
+  ArenaEngine.prototype._spiderWallAnchor = function (f, ax, ay) {
+    const w = spiderWeapon(f);
+    if (!w || !f.alive) return;
+    w.webAnchors.push({ x: ax, y: ay, litUntil: 0, touch: {} });
+    this._spawnSparks(ax, ay, '#e9d5ff', 3);
+    if (global.BVBAudio && global.BVBAudio.webAnchor) global.BVBAudio.webAnchor();
+  };
+
+  // Web damage: passing through a strand settles instantly (the
+  // original video floats damage the moment an enemy crosses a
+  // strand; requiring 0.5s of continuous contact let fast crossings
+  // take nothing). Crossing test: the victim's movement trajectory
+  // segment this frame (prev -> current, capsule radius = victim
+  // radius) against the strand (wall anchor -> spider body, tested
+  // at both the spider's previous and current position since the
+  // strand sweeps as the spider moves), or plain contact distance.
+  // Each strand settles independently (stacking, double floats);
+  // a strand then cools down 0.5s for that victim, so standing on
+  // it ticks every 0.5s and jitter never multi-triggers. Leaving
+  // and re-crossing after the cooldown settles instantly again.
+  // Teammates and the spider itself are immune; hit-phase-
+  // invincible enemies take nothing and do not consume the
+  // cooldown (they settle instantly once it lifts while on a
+  // strand). Strands vanish when the spider dies. After sudden
+  // death, only the part of a strand inside the shrunken arena
+  // deals damage (outside part still drawn).
+  ArenaEngine.prototype._updateSpiderWebs = function (dt) {
+    const ins = WALL_PAD + this.shrinkInset;
+    const innerMax = WORLD - ins;
+    function insideRect(px, py) {
+      return px >= ins && px <= innerMax && py >= ins && py <= innerMax;
+    }
+    for (let oi = 0; oi < this.fighters.length; oi++) {
+      const owner = this.fighters[oi];
+      const w = spiderWeapon(owner);
+      if (!w) continue;
+      if (!owner.alive) {
+        // Strands are tied to the body: gone on death
+        for (let ai = 0; ai < w.webAnchors.length; ai++) w.webAnchors[ai].touch = {};
+        continue;
+      }
+      for (let ai = 0; ai < w.webAnchors.length; ai++) {
+        const anchor = w.webAnchors[ai];
+        for (let vi = 0; vi < this.fighters.length; vi++) {
+          const victim = this.fighters[vi];
+          if (victim.team === owner.team || !victim.alive) {
+            delete anchor.touch[victim.uid];
+            continue;
+          }
+          if (victim.hitPhaseInvincible) {
+            // No damage, cooldown not consumed: ready to settle
+            // instantly when invincibility lifts on the strand
+            anchor.touch[victim.uid] = 0;
+            continue;
+          }
+          let cd = anchor.touch[victim.uid];
+          if (cd === undefined) cd = 0;
+          if (cd > 0) cd -= dt;
+          anchor.touch[victim.uid] = cd;
+          if (cd > 0) continue;
+          // Contact now, or trajectory crossed the strand this frame
+          const cp = closestPointOnSegment(victim.x, victim.y, anchor.x, anchor.y, owner.x, owner.y);
+          let hit = insideRect(cp.x, cp.y) && dist(victim.x, victim.y, cp.x, cp.y) <= victim.radius;
+          if (!hit) {
+            const cur = segmentSegmentClosest(
+              victim.prevX, victim.prevY, victim.x, victim.y,
+              anchor.x, anchor.y, owner.x, owner.y);
+            hit = cur.d <= victim.radius && insideRect(cur.x, cur.y);
+          }
+          if (!hit && (owner.prevX !== owner.x || owner.prevY !== owner.y)) {
+            const prev = segmentSegmentClosest(
+              victim.prevX, victim.prevY, victim.x, victim.y,
+              anchor.x, anchor.y, owner.prevX, owner.prevY);
+            hit = prev.d <= victim.radius && insideRect(prev.x, prev.y);
+          }
+          if (!hit) continue;
+          anchor.touch[victim.uid] = 0.5;
+          anchor.litUntil = this.elapsed + 0.15;
+          const dmg = Math.max(1, Math.round(3 * owner.damageMult));
+          this._applyDamage(owner, victim, dmg, { color: '#c084fc', label: '-' + dmg, silent: true });
+          this._spawnSparks(victim.x, victim.y, '#a855f7', 5);
+          if (global.BVBAudio && global.BVBAudio.webTick) global.BVBAudio.webTick();
+          if (!victim.alive) delete anchor.touch[victim.uid];
+        }
+      }
     }
   };
 
@@ -2005,6 +2197,55 @@
       }
     }
 
+    // Spider webs (under balls): fan of strands from wall anchors
+    // converging on the spider's body, updated live every frame.
+    // Outside-shrink parts still drawn; gone when the spider dies.
+    for (let i = 0; i < this.fighters.length; i++) {
+      const owner = this.fighters[i];
+      const w = spiderWeapon(owner);
+      if (!w || !owner.alive) continue;
+      ctx.save();
+      // Unlit strands
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let ai = 0; ai < w.webAnchors.length; ai++) {
+        const a = w.webAnchors[ai];
+        if (a.litUntil > this.elapsed) continue;
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(owner.x, owner.y);
+      }
+      ctx.stroke();
+      // Lit strands (enemy pressing that strand)
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#a855f7';
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      for (let ai = 0; ai < w.webAnchors.length; ai++) {
+        const a = w.webAnchors[ai];
+        if (a.litUntil <= this.elapsed) continue;
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(owner.x, owner.y);
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      // Anchors: white dot with owner-colored ring
+      for (let ai = 0; ai < w.webAnchors.length; ai++) {
+        const a = w.webAnchors[ai];
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = w.webAnchorColor;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Shackles tethers
     for (let i = 0; i < this.tethers.length; i++) {
       const t = this.tethers[i];
@@ -2357,6 +2598,46 @@
         ctx.lineTo(bx - px * side * 4.2, by - py * side * 4.2);
         ctx.lineTo(bx + fx * fangLen - px * side * 2.5, by + fy * fangLen - py * side * 2.5);
         ctx.closePath();
+        ctx.fill();
+      });
+      ctx.restore();
+      return;
+    }
+
+    // Spider: eight wiggling legs + white eyes (no rotating weapon)
+    if (w.type === 'spider') {
+      ctx.save();
+      const a = w.angle;
+      ctx.strokeStyle = '#4c1d95';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      for (let side = -1; side <= 1; side += 2) {
+        for (let leg = 0; leg < 4; leg++) {
+          const baseA = a + side * (0.55 + leg * 0.42);
+          const wig = Math.sin(this.elapsed * 11 + leg * 1.7 + (side > 0 ? 0.9 : 0)) * 0.16;
+          const kneeX = f.x + Math.cos(baseA) * (r + 7);
+          const kneeY = f.y + Math.sin(baseA) * (r + 7);
+          const footA = baseA + side * (0.5 + wig);
+          const footX = kneeX + Math.cos(footA) * 11;
+          const footY = kneeY + Math.sin(footA) * 11;
+          ctx.beginPath();
+          ctx.moveTo(f.x + Math.cos(baseA) * (r * 0.55), f.y + Math.sin(baseA) * (r * 0.55));
+          ctx.lineTo(kneeX, kneeY);
+          ctx.lineTo(footX, footY);
+          ctx.stroke();
+        }
+      }
+      // White eyes toward movement direction
+      const fx = Math.cos(a);
+      const fy = Math.sin(a);
+      const px = -fy;
+      const py = fx;
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = '#e9d5ff';
+      ctx.shadowBlur = 6;
+      [-1, 1].forEach(function (side) {
+        ctx.beginPath();
+        ctx.arc(f.x + fx * r * 0.52 + px * side * 6.5, f.y + fy * r * 0.52 + py * side * 6.5, 3.4, 0, Math.PI * 2);
         ctx.fill();
       });
       ctx.restore();

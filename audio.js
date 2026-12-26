@@ -414,6 +414,40 @@
     osc.stop(t + 0.18);
   }
 
+  function webAnchor() {
+    const c = ensureCtx();
+    if (!c || !throttle('webAnchor', 140)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(980, t);
+    osc.frequency.exponentialRampToValueAtTime(640, t + 0.05);
+    gain.gain.setValueAtTime(0.03, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.06);
+  }
+
+  function webTick() {
+    const c = ensureCtx();
+    if (!c || !throttle('webTick', 160)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1320, t);
+    osc.frequency.exponentialRampToValueAtTime(880, t + 0.045);
+    gain.gain.setValueAtTime(0.035, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.055);
+  }
+
   global.BVBAudio = {
     unlock: unlock,
     setMuted: setMuted,
@@ -436,5 +470,7 @@
     hookCatch: hookCatch,
     hookReel: hookReel,
     vampBite: vampBite,
+    webAnchor: webAnchor,
+    webTick: webTick,
   };
 })(window);
