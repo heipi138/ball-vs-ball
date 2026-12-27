@@ -362,6 +362,23 @@
       tag: '布阵贯穿',
     },
 
+    {
+      id: 'hen',
+      name: '母鸡',
+      rarity: 'legendary',
+      starter: false,
+      color: '#facc15',
+      accent: '#fef9c3',
+      hp: 118,
+      speed: 222,
+      radius: 23,
+      baseDamage: 8,
+      weaponType: 'hen',
+      abilityName: '繁殖滚雪球',
+      abilityDesc: '周期下蛋，蛋孵小鸡、小鸡长大继续下蛋，全家围啄滚雪球。本体死亡不判负，全家消灭才输。',
+      tag: '繁殖滚雪球',
+    },
+
     // === MYTHIC ===
     {
       id: 'laser',
@@ -541,6 +558,9 @@
         break;
       case 'thunderspear':
         glyph = '<line x1="9" y1="35" x2="28" y2="16" stroke="' + a + '" stroke-width="2.8" stroke-linecap="round"/><polygon points="37,7 26,12 32,18" fill="' + c + '"/><line x1="24" y1="14" x2="30" y2="20" stroke="#facc15" stroke-width="2.6" stroke-linecap="round"/><polygon points="15,20 11,27 15,27 13,33 20,24 16,24" fill="#facc15"/>';
+        break;
+      case 'hen':
+        glyph = '<circle cx="20" cy="24" r="11" fill="' + c + '"/><circle cx="15" cy="13" r="3.2" fill="#ef4444"/><circle cx="20" cy="11" r="3.6" fill="#ef4444"/><circle cx="25" cy="13" r="3.2" fill="#ef4444"/><polygon points="29,22 37,25 29,28" fill="#f97316"/><circle cx="24" cy="21" r="2" fill="#1f2937"/><ellipse cx="12" cy="33" rx="5" ry="6" fill="#ffffff" stroke="' + a + '" stroke-width="1.6"/>';
         break;
       case 'laser':
         glyph = '<line x1="9" y1="33" x2="35" y2="11" stroke="' + c + '" stroke-width="6" stroke-linecap="round" stroke-opacity="0.45"/><line x1="9" y1="33" x2="35" y2="11" stroke="' + a + '" stroke-width="2.6" stroke-linecap="round"/><circle cx="33" cy="13" r="4" fill="' + c + '"/>';

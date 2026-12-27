@@ -124,6 +124,13 @@
     return null;
   }
 
+  function henWeapon(f) {
+    for (let i = 0; i < f.weapons.length; i++) {
+      if (f.weapons[i].type === 'hen') return f.weapons[i];
+    }
+    return null;
+  }
+
   function closestPointOnSegment(px, py, x1, y1, x2, y2) {
     const dx = x2 - x1;
     const dy = y2 - y1;
@@ -218,6 +225,13 @@
       spearPierceTimer: 0,
       spearColor: '#2563eb',
       spearWarn: null,
+      // Hen: lays an egg every 4.5s (first at 2.0s; adult chicks
+      // every 6s). Eggs/chicks/adults are full fighters on the same
+      // team, so targeting, shrink burn, webs, hooks, bites and
+      // pierce paths all apply; the team loses only when the whole
+      // family is wiped out.
+      henTimer: 2.0,
+      henRingColor: '#facc15',
     };
   }
 
@@ -273,6 +287,10 @@
       if (wt === 'thunderspear') {
         w.spearColor = team === 0 ? '#2563eb' : '#7dd3fc';
       }
+      // Two hens: family ring color tells families apart (yellow vs orange)
+      if (wt === 'hen') {
+        w.henRingColor = team === 0 ? '#facc15' : '#fb923c';
+      }
       return w;
     });
     return {
@@ -310,6 +328,11 @@
       wallSlamBonus: 0,
       hookDraggedBy: null,
       hitPhaseInvincible: false,
+      // Hen family units (egg/chick/adult) spawned by a hen fighter.
+      // isHenUnit fighters keep the team alive after the mother dies.
+      isHenUnit: false,
+      henStage: null, // 'egg' | 'chick' | 'adult' for units; null = main fighter
+      henOwnerUid: null,
       // Visual trails & afterimages
       trail: [],
       afterimages: [],
@@ -628,17 +651,22 @@
         const summary = {
           winnerTeam: winnerTeam,
           elapsed: this.elapsed,
-          fighters: this.fighters.map(function (f) {
+          fighters: this.fighters.filter(function (f) { return !f.isHenUnit; }).map(function (f) {
+            // Hen settlement uses the whole family's remaining HP and
+            // damage (mother may be dead while chicks won the match)
+            const family = this.fighters.filter(function (o) {
+              return o === f || o.henOwnerUid === f.uid;
+            });
             return {
               team: f.team,
               name: f.name,
-              hp: Math.max(0, Math.ceil(f.hp)),
-              maxHp: f.maxHp,
-              damageDealt: Math.round(f.damageDealt),
-              hitsDealt: f.hitsDealt,
+              hp: Math.max(0, Math.ceil(family.reduce(function (s, o) { return s + Math.max(0, o.hp); }, 0))),
+              maxHp: family.reduce(function (s, o) { return s + o.maxHp; }, 0),
+              damageDealt: Math.round(family.reduce(function (s, o) { return s + o.damageDealt; }, 0)),
+              hitsDealt: family.reduce(function (s, o) { return s + o.hitsDealt; }, 0),
               healedTotal: Math.round(f.healedTotal),
             };
-          }),
+          }, this),
         };
         setTimeout(function () {
           if (self.onFinish) self.onFinish(summary);
@@ -807,7 +835,7 @@
           const desired = Math.atan2(target.y - f.y, target.x - f.x);
           w.angle += angleDiff(w.angle, desired) * Math.min(1, dt * 8);
         }
-      } else if (w.type === 'spider' || w.type === 'thunderspear') {
+      } else if (w.type === 'spider' || w.type === 'thunderspear' || w.type === 'hen') {
         if (Math.hypot(f.vx, f.vy) > 10) w.angle = Math.atan2(f.vy, f.vx);
       } else if (w.type === 'vampire') {
         if (w.vampState === 'cooldown') {
@@ -943,7 +971,7 @@
     });
     // Fishhook/Vampire keep their state machines running even if every
     // enemy is currently untargetable (e.g. mid-bite, mid-flight).
-    if (!enemies.length && w.type !== 'fishhook' && w.type !== 'vampire' && w.type !== 'spider' && w.type !== 'thunderspear') return;
+    if (!enemies.length && w.type !== 'fishhook' && w.type !== 'vampire' && w.type !== 'spider' && w.type !== 'thunderspear' && w.type !== 'hen') return;
 
     const baseBall = global.BVBData.getBall(w.type);
     const baseDmg = (baseBall ? baseBall.baseDamage : 10) * f.damageMult;
@@ -1314,6 +1342,12 @@
     // 12. THUNDERSPEAR — Plant spears, lightning-pierce along the line
     if (w.type === 'thunderspear') {
       this._updateThunderspear(f, w, dt);
+      return;
+    }
+
+    // 13. HEN — Lay eggs, grow the family, peck on contact
+    if (w.type === 'hen') {
+      this._updateHen(f, w, dt, enemies, baseDmg);
       return;
     }
 
@@ -1975,6 +2009,128 @@
     }
   };
 
+  // Hen family size: living units (egg+chick+adult) owned by the
+  // root hen. The mother herself does not count toward the cap.
+  ArenaEngine.prototype._henFamilyCount = function (ownerUid) {
+    let n = 0;
+    for (let i = 0; i < this.fighters.length; i++) {
+      const o = this.fighters[i];
+      if (o.alive && o.isHenUnit && o.henOwnerUid === ownerUid) n++;
+    }
+    return n;
+  };
+
+  // Lay one egg at the layer's position. The egg is a full fighter
+  // (own HP, bounces on its own, can be hooked/bitten/webbed), so
+  // the family keeps the team alive even if the mother dies.
+  ArenaEngine.prototype._layEgg = function (f, w) {
+    const ownerUid = f.isHenUnit ? f.henOwnerUid : f.uid;
+    if (this._henFamilyCount(ownerUid) >= 12) return false;
+    const spec = {
+      isFusion: false,
+      ids: ['hen'],
+      balls: [],
+      name: '蛋',
+      rarity: 'legendary',
+      color: '#f8fafc',
+      color2: '#fef9c3',
+      accent: '#fef9c3',
+      hp: 10,
+      speed: 180,
+      radius: 12,
+      damageMult: f.damageMult,
+      level: 1,
+      weapons: ['hen'],
+    };
+    const minB = WALL_PAD + this.shrinkInset + spec.radius;
+    const maxB = WORLD - WALL_PAD - this.shrinkInset - spec.radius;
+    const egg = createFighter(spec, f.team, clamp(f.x, minB, maxB), clamp(f.y, minB, maxB), this.fighters.length);
+    const ang = Math.random() * Math.PI * 2;
+    egg.vx = Math.cos(ang) * 180;
+    egg.vy = Math.sin(ang) * 180;
+    egg.maxHp = 20; // growth cap for the egg stage
+    egg.isHenUnit = true;
+    egg.henStage = 'egg';
+    egg.henOwnerUid = ownerUid;
+    this.fighters.push(egg);
+    this._spawnSparks(f.x, f.y, '#fef9c3', 6);
+    if (global.BVBAudio && global.BVBAudio.henLay) global.BVBAudio.henLay();
+    return true;
+  };
+
+  // Hen update, run for the mother and every family unit.
+  // Growth: HP itself is the growth progress — eggs gain 2 HP/s and
+  // hatch at 20, chicks gain 1 HP/s and mature at 40 (damage delays
+  // growth, growth re-fills up to the stage cap). Laying timer runs
+  // even while controlled/dragged/bitten. Peck: contact damage with
+  // a 0.6s per-enemy cooldown (mother/adult 8, chick 4, egg none).
+  ArenaEngine.prototype._updateHen = function (f, w, dt, enemies, baseDmg) {
+    if (!f.alive) return;
+    const stage = f.isHenUnit ? f.henStage : 'mother';
+
+    if (stage === 'egg') {
+      f.hp = Math.min(20, f.hp + 2 * dt);
+      if (f.hp >= 20) {
+        f.henStage = 'chick';
+        f.name = '小鸡';
+        f.color = '#fde047';
+        f.radius = 15;
+        f.baseSpeed = 232;
+        f.maxHp = 40;
+        const spd = Math.hypot(f.vx, f.vy) || 1;
+        f.vx = (f.vx / spd) * 232;
+        f.vy = (f.vy / spd) * 232;
+        this._spawnRing(f.x, f.y, 4, 34, '#fef9c3', 0.25);
+        this._spawnSparks(f.x, f.y, '#ffffff', 10);
+        this._spawnFloat(f.x, f.y - 20, '孵化！', '#fef9c3', false);
+        if (global.BVBAudio && global.BVBAudio.henHatch) global.BVBAudio.henHatch();
+      }
+      return; // eggs neither lay nor peck
+    }
+
+    if (stage === 'chick') {
+      f.hp = Math.min(40, f.hp + 1 * dt);
+      if (f.hp >= 40) {
+        f.henStage = 'adult';
+        f.name = '母鸡';
+        f.color = '#facc15';
+        f.radius = 20;
+        f.baseSpeed = 222;
+        w.henTimer = 6.0; // adults lay every 6s
+        this._spawnRing(f.x, f.y, 6, 44, '#facc15', 0.28);
+        this._spawnFloat(f.x, f.y - 26, '成年！', '#fde047', true);
+        if (global.BVBAudio && global.BVBAudio.henHatch) global.BVBAudio.henHatch();
+      }
+    }
+
+    // Laying (mother + adults). At the family cap the timer holds
+    // at ready instead of wasting eggs.
+    if (stage === 'mother' || stage === 'adult') {
+      w.henTimer -= dt;
+      if (w.henTimer <= 0) {
+        if (this._layEgg(f, w)) {
+          w.henTimer = stage === 'mother' ? 4.5 : 6.0;
+        } else {
+          w.henTimer = 0.25; // family full: retry soon
+        }
+      }
+    }
+
+    // Peck on contact
+    const peckDmg = Math.round(baseDmg * (stage === 'chick' ? 0.5 : 1));
+    for (let ei = 0; ei < enemies.length; ei++) {
+      const enemy = enemies[ei];
+      if (!enemy.alive) continue;
+      if (w.hitCooldowns[enemy.uid] > 0) continue;
+      if (dist(f.x, f.y, enemy.x, enemy.y) <= f.radius + enemy.radius + 2) {
+        w.hitCooldowns[enemy.uid] = 0.6;
+        this._applyDamage(f, enemy, peckDmg, { color: '#fde047', label: '-' + peckDmg });
+        this._spawnSparks(enemy.x, enemy.y, '#fef9c3', 5);
+        if (global.BVBAudio && global.BVBAudio.henPeck) global.BVBAudio.henPeck();
+      }
+    }
+  };
+
   ArenaEngine.prototype._updateProjectiles = function (dt) {
     const minB = WALL_PAD + this.shrinkInset;
     const maxB = WORLD - WALL_PAD - this.shrinkInset;
@@ -2312,6 +2468,8 @@
           bonusDmg: Math.round(bonusDmg),
           bleedStacks: f.bleedStacks,
           chillStacks: f.chillStacks,
+          isHenUnit: Boolean(f.isHenUnit),
+          henOwnerUid: f.henOwnerUid || null,
         };
       }),
     }, force);
@@ -2775,9 +2933,11 @@
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Team ring indicator (Blue/Cyan for Player Team A, Rose/Red for Enemy Team B)
+    // Team ring indicator (Blue/Cyan for Player Team A, Rose/Red for Enemy Team B);
+    // hen family units wear the family ring (yellow vs orange) instead
     ctx.lineWidth = 2.6;
-    ctx.strokeStyle = f.team === 0 ? '#38bdf8' : '#fb7185';
+    const henW = henWeapon(f);
+    ctx.strokeStyle = f.isHenUnit && henW ? henW.henRingColor : (f.team === 0 ? '#38bdf8' : '#fb7185');
     ctx.beginPath();
     ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
     ctx.stroke();
@@ -2800,7 +2960,7 @@
     }
 
     // Crisp HP number inside ball
-    ctx.font = '900 ' + (f.radius >= 24 ? '15px' : '13px') + ' system-ui, -apple-system, sans-serif';
+    ctx.font = '900 ' + (f.radius >= 24 ? '15px' : (f.radius >= 17 ? '13px' : '10px')) + ' system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 3.2;
@@ -2836,6 +2996,51 @@
         ctx.fill();
       });
       ctx.shadowBlur = 0;
+    }
+
+    // Hen family: red comb + orange beak + black eye (mother/adult),
+    // beak+eye for chicks, plain white egg; laying countdown above
+    // mother/adults. Features face the movement direction.
+    if (henW && f.henStage !== 'egg') {
+      const fx3 = Math.cos(henW.angle);
+      const fy3 = Math.sin(henW.angle);
+      const px3 = -fy3;
+      const py3 = fx3;
+      if (!f.isHenUnit || f.henStage === 'adult') {
+        ctx.fillStyle = '#ef4444';
+        [-0.32, 0, 0.32].forEach(function (off) {
+          ctx.beginPath();
+          ctx.arc(f.x + px3 * off * f.radius - fx3 * f.radius * 0.55,
+            f.y + py3 * off * f.radius - fy3 * f.radius * 0.55 - f.radius * 0.62,
+            f.radius * 0.2, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(f.x + fx3 * f.radius * 0.72 + px3 * f.radius * 0.22,
+        f.y + fy3 * f.radius * 0.72 + py3 * f.radius * 0.22);
+      ctx.lineTo(f.x + fx3 * (f.radius + 9), f.y + fy3 * (f.radius + 9));
+      ctx.lineTo(f.x + fx3 * f.radius * 0.72 - px3 * f.radius * 0.22,
+        f.y + fy3 * f.radius * 0.72 - py3 * f.radius * 0.22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#1f2937';
+      ctx.beginPath();
+      ctx.arc(f.x + fx3 * f.radius * 0.42 + px3 * f.radius * 0.3,
+        f.y + fy3 * f.radius * 0.42 + py3 * f.radius * 0.3, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (henW && (!f.isHenUnit || f.henStage === 'adult') && this.mode !== 'idle') {
+      ctx.font = '700 9px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(8, 11, 19, 0.85)';
+      const cdText = Math.max(0, henW.henTimer).toFixed(1) + 's';
+      ctx.strokeText(cdText, f.x, f.y - f.radius - 10);
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillText(cdText, f.x, f.y - f.radius - 10);
     }
 
     ctx.restore();
@@ -3017,6 +3222,11 @@
       ctx.closePath();
       ctx.fill();
       ctx.restore();
+      return;
+    }
+
+    // Hen: no rotating weapon (comb/beak drawn on the body)
+    if (w.type === 'hen') {
       return;
     }
 

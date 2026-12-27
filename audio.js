@@ -496,6 +496,58 @@
     osc.stop(t + 0.22);
   }
 
+  function henLay() {
+    const c = ensureCtx();
+    if (!c || !throttle('henLay', 160)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(720, t);
+    osc.frequency.exponentialRampToValueAtTime(480, t + 0.07);
+    gain.gain.setValueAtTime(0.04, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.09);
+  }
+
+  function henHatch() {
+    const c = ensureCtx();
+    if (!c || !throttle('henHatch', 160)) return;
+    const t = c.currentTime;
+    [1180, 1560].forEach(function (freq, idx) {
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t + idx * 0.06);
+      gain.gain.setValueAtTime(0.045, t + idx * 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.06 + 0.09);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(t + idx * 0.06);
+      osc.stop(t + idx * 0.06 + 0.1);
+    });
+  }
+
+  function henPeck() {
+    const c = ensureCtx();
+    if (!c || !throttle('henPeck', 110)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(980, t);
+    osc.frequency.exponentialRampToValueAtTime(620, t + 0.04);
+    gain.gain.setValueAtTime(0.025, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.05);
+  }
+
   global.BVBAudio = {
     unlock: unlock,
     setMuted: setMuted,
@@ -522,5 +574,8 @@
     webTick: webTick,
     spearPlant: spearPlant,
     spearPierce: spearPierce,
+    henLay: henLay,
+    henHatch: henHatch,
+    henPeck: henPeck,
   };
 })(window);

@@ -379,7 +379,7 @@
       });
     });
     // Sandbox defaults: fighter currently being optimized vs Swordsman (update per character)
-    $('sb-a1').value = 'thunderspear';
+    $('sb-a1').value = 'hen';
     $('sb-a2').value = 'laser';
     $('sb-b1').value = 'sword';
     $('sb-b2').value = 'conductor';
@@ -445,15 +445,22 @@
     const hpA = teamA.reduce(function (s, f) { return s + f.hp; }, 0);
     const hpB = teamB.reduce(function (s, f) { return s + f.hp; }, 0);
 
-    $('hud-name-a').textContent = teamA.map(function (f) { return f.name; }).join(' & ');
+    // Hen family units count toward the team total HP above, but
+    // names/cards show main fighters only; a hen's card shows the
+    // whole family's HP total
+    $('hud-name-a').textContent = teamA.filter(function (f) { return !f.isHenUnit; }).map(function (f) { return f.name; }).join(' & ');
     $('hud-hp-a').textContent = String(hpA);
-    $('hud-name-b').textContent = teamB.map(function (f) { return f.name; }).join(' & ');
+    $('hud-name-b').textContent = teamB.filter(function (f) { return !f.isHenUnit; }).map(function (f) { return f.name; }).join(' & ');
     $('hud-hp-b').textContent = String(hpB);
 
     const wrap = $('live-fighters');
     wrap.innerHTML = '';
-    snap.fighters.forEach(function (f) {
-      const pct = Math.max(0, Math.min(100, Math.round((f.hp / f.maxHp) * 100)));
+    snap.fighters.filter(function (f) { return !f.isHenUnit; }).forEach(function (f) {
+      const family = snap.fighters.filter(function (o) { return o === f || o.henOwnerUid === f.uid; });
+      const famHp = family.reduce(function (s, o) { return s + o.hp; }, 0);
+      const famMax = Math.max(famHp, family.reduce(function (s, o) { return s + o.maxHp; }, 0));
+      const famDmg = family.reduce(function (s, o) { return s + o.damageDealt; }, 0);
+      const pct = Math.max(0, Math.min(100, Math.round((famHp / famMax) * 100)));
       const card = document.createElement('div');
       card.className = 'live-card team-' + f.team;
       const statusBits = [];
@@ -463,10 +470,10 @@
       card.innerHTML =
         '<div class="live-card-top">' +
         '<span>' + f.name + '</span>' +
-        '<span class="num">' + f.hp + '/' + f.maxHp + '</span>' +
+        '<span class="num">' + famHp + '/' + famMax + '</span>' +
         '</div>' +
         '<div class="live-hp-track"><div class="live-hp-fill" style="width:' + pct + '%;background:' + (pct > 45 ? '#4ade80' : pct > 20 ? '#fbbf24' : '#f43f5e') + '"></div></div>' +
-        '<div class="live-card-meta"><span>伤害：' + f.damageDealt + '</span><span>' + (statusBits.join(' · ') || ('命中：' + f.hitsDealt)) + '</span></div>';
+        '<div class="live-card-meta"><span>伤害：' + famDmg + '</span><span>' + (statusBits.join(' · ') || ('命中：' + f.hitsDealt)) + '</span></div>';
       wrap.appendChild(card);
     });
   }
