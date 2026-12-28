@@ -131,6 +131,43 @@
     return null;
   }
 
+  function carpenterWeapon(f) {
+    for (let i = 0; i < f.weapons.length; i++) {
+      if (f.weapons[i].type === 'carpenter') return f.weapons[i];
+    }
+    return null;
+  }
+
+  // Segment vs axis-aligned rect (slab method), for projectile/hook
+  // sweeps against carpenter boards.
+  function segmentIntersectsRect(x1, y1, x2, y2, rx, ry, rw, rh) {
+    let tMin = 0;
+    let tMax = 1;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    if (Math.abs(dx) < 1e-9) {
+      if (x1 < rx || x1 > rx + rw) return false;
+    } else {
+      let ta = (rx - x1) / dx;
+      let tb = (rx + rw - x1) / dx;
+      if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+      tMin = Math.max(tMin, ta);
+      tMax = Math.min(tMax, tb);
+      if (tMin > tMax) return false;
+    }
+    if (Math.abs(dy) < 1e-9) {
+      if (y1 < ry || y1 > ry + rh) return false;
+    } else {
+      let ta = (ry - y1) / dy;
+      let tb = (ry + rh - y1) / dy;
+      if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+      tMin = Math.max(tMin, ta);
+      tMax = Math.min(tMax, tb);
+      if (tMin > tMax) return false;
+    }
+    return true;
+  }
+
   function closestPointOnSegment(px, py, x1, y1, x2, y2) {
     const dx = x2 - x1;
     const dy = y2 - y1;
@@ -232,6 +269,13 @@
       // family is wiped out.
       henTimer: 2.0,
       henRingColor: '#facc15',
+      // Carpenter: on wall bounce, nail a solid board (random length 70-170 x 26) from
+      // the impact point straight into the arena. Cooldown 2.5s,
+      // cap 3 boards per carpenter, board durability 30. Boards are
+      // engine-level terrain (this.boards) so they block every ball,
+      // projectile and hook head; strands/pierce lines cross them.
+      carpTimer: 0,
+      carpColor: '#92400e',
     };
   }
 
@@ -290,6 +334,10 @@
       // Two hens: family ring color tells families apart (yellow vs orange)
       if (wt === 'hen') {
         w.henRingColor = team === 0 ? '#facc15' : '#fb923c';
+      }
+      // Two carpenters: board edge color tells boards apart (deep vs light brown)
+      if (wt === 'carpenter') {
+        w.carpColor = team === 0 ? '#92400e' : '#d97706';
       }
       return w;
     });
@@ -358,6 +406,7 @@
     this.rings = [];
     this.arcs = [];
     this.tethers = [];
+    this.boards = [];
     this.elapsed = 0;
     this.hitStop = 0;
     this.shake = 0;
@@ -411,6 +460,7 @@
     this.rings = [];
     this.arcs = [];
     this.tethers = [];
+    this.boards = [];
     this.elapsed = 0;
     this.suddenDeath = false;
     this.shrinkInset = 0;
@@ -446,6 +496,7 @@
     this.rings = [];
     this.arcs = [];
     this.tethers = [];
+    this.boards = [];
     this.elapsed = 0;
     this.hitStop = 0;
     this.shake = 0;
@@ -589,6 +640,7 @@
     }
     if (this.suddenDeath) {
       this.shrinkInset = Math.min(138, (this.elapsed - SUDDEN_DEATH_TIME) * 7.8);
+      this._breakBoardsOutsideShrink();
     }
 
     const alive = this.fighters.filter(function (f) { return f.alive; });
@@ -609,6 +661,19 @@
     for (let i = 0; i < alive.length; i++) {
       for (let j = i + 1; j < alive.length; j++) {
         this._resolveBallCollision(alive[i], alive[j]);
+      }
+    }
+
+    // Carpenter boards: solid terrain for every ball (two passes so
+    // an L-corner of two boards settles instead of jittering)
+    if (this.boards.length) {
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < alive.length; i++) {
+          if (!alive[i].alive) continue;
+          for (let bi = this.boards.length - 1; bi >= 0; bi--) {
+            this._resolveBallBoard(alive[i], this.boards[bi]);
+          }
+        }
       }
     }
 
@@ -777,15 +842,33 @@
     let anchorX = f.x;
     let anchorY = f.y;
 
-    if (f.x < minB) { f.x = minB; f.vx = Math.abs(f.vx) * 1.02; hitWall = true; anchorX = WALL_PAD + this.shrinkInset; }
-    else if (f.x > maxB) { f.x = maxB; f.vx = -Math.abs(f.vx) * 1.02; hitWall = true; anchorX = WORLD - WALL_PAD - this.shrinkInset; }
-    if (f.y < minB) { f.y = minB; f.vy = Math.abs(f.vy) * 1.02; hitWall = true; anchorY = WALL_PAD + this.shrinkInset; }
-    else if (f.y > maxB) { f.y = maxB; f.vy = -Math.abs(f.vy) * 1.02; hitWall = true; anchorY = WORLD - WALL_PAD - this.shrinkInset; }
+    let wallSide = null;
+    let wallPen = 0;
+    if (f.x < minB) {
+      if (minB - f.x > wallPen) { wallPen = minB - f.x; wallSide = 'left'; }
+      f.x = minB; f.vx = Math.abs(f.vx) * 1.02; hitWall = true; anchorX = WALL_PAD + this.shrinkInset;
+    } else if (f.x > maxB) {
+      if (f.x - maxB > wallPen) { wallPen = f.x - maxB; wallSide = 'right'; }
+      f.x = maxB; f.vx = -Math.abs(f.vx) * 1.02; hitWall = true; anchorX = WORLD - WALL_PAD - this.shrinkInset;
+    }
+    if (f.y < minB) {
+      if (minB - f.y > wallPen) { wallPen = minB - f.y; wallSide = 'top'; }
+      f.y = minB; f.vy = Math.abs(f.vy) * 1.02; hitWall = true; anchorY = WALL_PAD + this.shrinkInset;
+    } else if (f.y > maxB) {
+      if (f.y - maxB > wallPen) { wallPen = f.y - maxB; wallSide = 'bottom'; }
+      f.y = maxB; f.vy = -Math.abs(f.vy) * 1.02; hitWall = true; anchorY = WORLD - WALL_PAD - this.shrinkInset;
+    }
 
     if (hitWall) {
       // Spider weaves on every wall bounce (also while controlled:
       // stun/slow only change speed, the bounce still anchors)
       this._spiderWallAnchor(f, anchorX, anchorY);
+      // Carpenter nails a board on wall bounce (also while stunned/
+      // slowed; dragged wall hits nail via the reel waypoint path)
+      if (wallSide) {
+        this._carpenterWallNail(f, wallSide,
+          (wallSide === 'left' || wallSide === 'right') ? f.y : f.x);
+      }
       this._spawnSparks(f.x, f.y, this.suddenDeath ? '#f43f5e' : f.color, 5);
       if (global.BVBAudio) global.BVBAudio.wallBounce();
       if (f.wallSlamBonus > 0) {
@@ -835,7 +918,7 @@
           const desired = Math.atan2(target.y - f.y, target.x - f.x);
           w.angle += angleDiff(w.angle, desired) * Math.min(1, dt * 8);
         }
-      } else if (w.type === 'spider' || w.type === 'thunderspear' || w.type === 'hen') {
+      } else if (w.type === 'spider' || w.type === 'thunderspear' || w.type === 'hen' || w.type === 'carpenter') {
         if (Math.hypot(f.vx, f.vy) > 10) w.angle = Math.atan2(f.vy, f.vx);
       } else if (w.type === 'vampire') {
         if (w.vampState === 'cooldown') {
@@ -971,7 +1054,7 @@
     });
     // Fishhook/Vampire keep their state machines running even if every
     // enemy is currently untargetable (e.g. mid-bite, mid-flight).
-    if (!enemies.length && w.type !== 'fishhook' && w.type !== 'vampire' && w.type !== 'spider' && w.type !== 'thunderspear' && w.type !== 'hen') return;
+    if (!enemies.length && w.type !== 'fishhook' && w.type !== 'vampire' && w.type !== 'spider' && w.type !== 'thunderspear' && w.type !== 'hen' && w.type !== 'carpenter') return;
 
     const baseBall = global.BVBData.getBall(w.type);
     const baseDmg = (baseBall ? baseBall.baseDamage : 10) * f.damageMult;
@@ -1351,6 +1434,13 @@
       return;
     }
 
+    // 14. CARPENTER — Nail cooldown tick + mallet contact damage;
+    // boards themselves are nailed in the wall-bounce path.
+    if (w.type === 'carpenter') {
+      this._updateCarpenter(f, w, dt, enemies, baseDmg);
+      return;
+    }
+
     // 11. NOVA — Orbiting Plasma Spheres That Burst & Multiply
     if (w.type === 'nova') {
       w.orbGrowthTimer -= dt;
@@ -1687,6 +1777,9 @@
         }
         this._spawnSparks(hook.x, hook.y, '#22d3ee', 3);
       }
+      // Carpenter boards are solid for the hook head too: bounce off
+      // (recording the bend point), never hook the board itself.
+      if (this.boards.length) this._hookBoardBounce(hook);
       w.angle = Math.atan2(hook.vy, hook.vx);
 
       // Catch check: enemy fighters (incl. future summons) not already dragged.
@@ -1755,6 +1848,15 @@
             const nearWall = wp.x <= ins + 12 || wp.x >= WORLD - ins - 12 ||
               wp.y <= ins + 12 || wp.y >= WORLD - ins - 12;
             if (nearWall) {
+              // Dragged carpenter still nails at the wall waypoint
+              const dLeft = wp.x - ins;
+              const dRight = WORLD - ins - wp.x;
+              const dTop = wp.y - ins;
+              const dBottom = WORLD - ins - wp.y;
+              const dMin = Math.min(dLeft, dRight, dTop, dBottom);
+              const side = dMin === dLeft ? 'left' : (dMin === dRight ? 'right' : (dMin === dTop ? 'top' : 'bottom'));
+              this._carpenterWallNail(target, side,
+                (side === 'left' || side === 'right') ? wp.y : wp.x);
               this._spiderWallAnchor(target,
                 clamp(wp.x, ins, WORLD - ins) === wp.x && wp.x > ins + 12 && wp.x < WORLD - ins - 12 ? wp.x : (wp.x <= WORLD / 2 ? ins : WORLD - ins),
                 clamp(wp.y, ins, WORLD - ins) === wp.y && wp.y > ins + 12 && wp.y < WORLD - ins - 12 ? wp.y : (wp.y <= WORLD / 2 ? ins : WORLD - ins));
@@ -2131,6 +2233,252 @@
     }
   };
 
+  // Carpenter: nail one solid board from a wall impact point straight
+  // into the arena (random length 70-170, 26 wide, horizontal/vertical
+  // by wall).
+  // Cooldown 2.5s, cap 3 boards per carpenter (oldest breaks first),
+  // durability 30. No-op for non-carpenters. Fighters overlapping the
+  // fresh board (the carpenter itself at the wall) get a grace pass
+  // until they separate, so nobody is popped out sideways.
+  ArenaEngine.prototype._carpenterWallNail = function (f, side, impact) {
+    const w = carpenterWeapon(f);
+    if (!w || !f.alive) return false;
+    const ins = WALL_PAD + this.shrinkInset;
+    const LEN = 70 + Math.random() * 100; // random length 70-170 per board
+    const WID = 26;
+    let bx, by, bw, bh;
+    if (side === 'left') {
+      bx = ins; bw = LEN; bh = WID;
+      by = clamp(impact - WID / 2, ins, WORLD - ins - WID);
+    } else if (side === 'right') {
+      bx = WORLD - ins - LEN; bw = LEN; bh = WID;
+      by = clamp(impact - WID / 2, ins, WORLD - ins - WID);
+    } else if (side === 'top') {
+      by = ins; bh = LEN; bw = WID;
+      bx = clamp(impact - WID / 2, ins, WORLD - ins - WID);
+    } else {
+      by = WORLD - ins - LEN; bh = LEN; bw = WID;
+      bx = clamp(impact - WID / 2, ins, WORLD - ins - WID);
+    }
+    // Same spot already boarded by this carpenter: don't waste the nail
+    for (let i = 0; i < this.boards.length; i++) {
+      const b = this.boards[i];
+      const ix = Math.max(0, Math.min(b.x + b.w, bx + bw) - Math.max(b.x, bx));
+      const iy = Math.max(0, Math.min(b.y + b.h, by + bh) - Math.max(b.y, by));
+      if (b.ownerUid === f.uid && (b.w > b.h) === (bw > bh) &&
+          ix * iy > 0.5 * Math.min(b.w * b.h, bw * bh)) return false;
+    }
+    if (w.carpTimer > 0) return false;
+    w.carpTimer = 2.5;
+    // Cap 3 per carpenter: oldest own board breaks
+    const own = this.boards.filter(function (b) { return b.ownerUid === f.uid; });
+    if (own.length >= 3) this._breakBoard(own[0]);
+    const board = {
+      x: bx, y: by, w: bw, h: bh,
+      team: f.team,
+      ownerUid: f.uid,
+      owner: f,
+      color: w.carpColor,
+      hp: 30,
+      maxHp: 30,
+      seed: Math.random() * 1000,
+      hitAt: Object.create(null),
+      grace: Object.create(null),
+    };
+    for (let i = 0; i < this.fighters.length; i++) {
+      const o = this.fighters[i];
+      if (!o.alive) continue;
+      const cx = clamp(o.x, bx, bx + bw);
+      const cy = clamp(o.y, by, by + bh);
+      if (Math.hypot(o.x - cx, o.y - cy) <= o.radius) board.grace[o.uid] = true;
+    }
+    this.boards.push(board);
+    const baseX = side === 'left' ? bx : (side === 'right' ? bx + bw : bx + bw / 2);
+    const baseY = side === 'top' ? by : (side === 'bottom' ? by + bh : by + bh / 2);
+    this._spawnSparks(baseX, baseY, '#fde68a', 8);
+    if (global.BVBAudio && global.BVBAudio.carpNail) global.BVBAudio.carpNail();
+    return true;
+  };
+
+  ArenaEngine.prototype._breakBoard = function (board) {
+    const idx = this.boards.indexOf(board);
+    if (idx < 0) return;
+    this.boards.splice(idx, 1);
+    // Wood-chip burst along the board
+    const horiz = board.w > board.h;
+    for (let i = 0; i < 16; i++) {
+      const t = Math.random();
+      this.particles.push({
+        x: board.x + (horiz ? t * board.w : Math.random() * board.w),
+        y: board.y + (horiz ? Math.random() * board.h : t * board.h),
+        vx: (Math.random() - 0.5) * 220,
+        vy: (Math.random() - 0.5) * 220,
+        color: Math.random() < 0.5 ? '#b45309' : '#d97706',
+        size: 2 + Math.random() * 3,
+        life: 0.3 + Math.random() * 0.3,
+        maxLife: 0.6,
+      });
+    }
+    if (global.BVBAudio && global.BVBAudio.carpBreak) global.BVBAudio.carpBreak();
+  };
+
+  ArenaEngine.prototype._damageBoard = function (board, amount) {
+    board.hp -= amount;
+    if (board.hp <= 0) {
+      this._breakBoard(board);
+      return true;
+    }
+    if (global.BVBAudio && global.BVBAudio.carpHit) global.BVBAudio.carpHit();
+    return false;
+  };
+
+  // Sudden death: a board breaks once more than half of it (its
+  // center) is outside the shrinking rect, so a board nailed on the
+  // shrink wall still shelters for a while instead of popping at once.
+  ArenaEngine.prototype._breakBoardsOutsideShrink = function () {
+    if (!this.boards.length) return;
+    const ins = WALL_PAD + this.shrinkInset;
+    for (let i = this.boards.length - 1; i >= 0; i--) {
+      const b = this.boards[i];
+      const cx = b.x + b.w / 2;
+      const cy = b.y + b.h / 2;
+      if (cx < ins || cx > WORLD - ins || cy < ins || cy > WORLD - ins) {
+        this._breakBoard(b);
+      }
+    }
+  };
+
+  // Ball vs board: circle-AABB push-out + reflection. Enemy impact
+  // settles speed-scaled damage (6-12) and 10 board durability, at
+  // most once per 0.5s per enemy per board; owner/teammates and eggs
+  // only bounce. Pinned fighters (dragged / hook-anchored / bite-
+  // frozen) are never moved by boards: external displacement wins.
+  ArenaEngine.prototype._resolveBallBoard = function (f, board) {
+    if (!f.alive) return;
+    if (f.hookDraggedBy || isHookAnchored(f) || isVampFrozen(f)) return;
+    const cx = clamp(f.x, board.x, board.x + board.w);
+    const cy = clamp(f.y, board.y, board.y + board.h);
+    const dx = f.x - cx;
+    const dy = f.y - cy;
+    const d2 = dx * dx + dy * dy;
+    if (board.grace[f.uid]) {
+      if (d2 > (f.radius + 2) * (f.radius + 2)) delete board.grace[f.uid];
+      return;
+    }
+    if (d2 > f.radius * f.radius) return;
+
+    let nx, ny, impact;
+    if (d2 > 1e-6) {
+      const d = Math.sqrt(d2);
+      nx = dx / d;
+      ny = dy / d;
+      f.x += nx * (f.radius - d + 0.5);
+      f.y += ny * (f.radius - d + 0.5);
+      const vn = f.vx * nx + f.vy * ny;
+      impact = -vn;
+      if (vn < 0) {
+        f.vx -= 1.95 * vn * nx;
+        f.vy -= 1.95 * vn * ny;
+      }
+    } else {
+      // Center inside the board (blink/pierce landing): exit by the
+      // shallowest side instead of tunneling or jittering in place.
+      const exits = [
+        { d: (f.x - board.x) + f.radius, nx: -1, ny: 0 },
+        { d: (board.x + board.w - f.x) + f.radius, nx: 1, ny: 0 },
+        { d: (f.y - board.y) + f.radius, nx: 0, ny: -1 },
+        { d: (board.y + board.h - f.y) + f.radius, nx: 0, ny: 1 },
+      ];
+      exits.sort(function (p, q) { return p.d - q.d; });
+      const ex = exits[0];
+      nx = ex.nx;
+      ny = ex.ny;
+      f.x += nx * (ex.d + 0.5);
+      f.y += ny * (ex.d + 0.5);
+      const vn = f.vx * nx + f.vy * ny;
+      impact = Math.hypot(f.vx, f.vy);
+      if (vn < 0) {
+        f.vx -= 1.95 * vn * nx;
+        f.vy -= 1.95 * vn * ny;
+      }
+    }
+
+    // Never let a board shove a ball through the arena wall
+    const minB = WALL_PAD + this.shrinkInset + f.radius;
+    const maxB = WORLD - WALL_PAD - this.shrinkInset - f.radius;
+    if (f.x < minB) { f.x = minB; if (f.vx < 0) f.vx = Math.abs(f.vx); }
+    if (f.x > maxB) { f.x = maxB; if (f.vx > 0) f.vx = -Math.abs(f.vx); }
+    if (f.y < minB) { f.y = minB; if (f.vy < 0) f.vy = Math.abs(f.vy); }
+    if (f.y > maxB) { f.y = maxB; if (f.vy > 0) f.vy = -Math.abs(f.vy); }
+
+    const isEnemy = f.team !== board.team;
+    const isEgg = f.isHenUnit && f.henStage === 'egg';
+    if (!isEnemy || isEgg || f.hitPhaseInvincible) return;
+    if (impact < 50) return;
+    if (this.elapsed - (board.hitAt[f.uid] || -9) < 0.5) return;
+    board.hitAt[f.uid] = this.elapsed;
+    const dmg = Math.round(clamp(6 + (impact - 100) / 350 * 6, 6, 12));
+    this._spawnSparks(cx, cy, '#d97706', 8);
+    this._applyDamage(board.owner, f, dmg, { color: '#fbbf24', label: '-' + dmg });
+    this._damageBoard(board, 10);
+  };
+
+  // Hook head vs boards: bounce with a recorded bend point.
+  ArenaEngine.prototype._hookBoardBounce = function (hook) {
+    for (let i = 0; i < this.boards.length; i++) {
+      const board = this.boards[i];
+      const cx = clamp(hook.x, board.x, board.x + board.w);
+      const cy = clamp(hook.y, board.y, board.y + board.h);
+      const dx = hook.x - cx;
+      const dy = hook.y - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > 64) continue;
+      let nx, ny;
+      if (d2 > 1e-6) {
+        const d = Math.sqrt(d2);
+        nx = dx / d;
+        ny = dy / d;
+        hook.x = cx + nx * 8.5;
+        hook.y = cy + ny * 8.5;
+      } else {
+        const sp = Math.hypot(hook.vx, hook.vy) || 1;
+        nx = -hook.vx / sp;
+        ny = -hook.vy / sp;
+        hook.x += nx * 10;
+        hook.y += ny * 10;
+      }
+      const vn = hook.vx * nx + hook.vy * ny;
+      if (vn < 0) {
+        hook.vx -= 2 * vn * nx;
+        hook.vy -= 2 * vn * ny;
+      }
+      hook.points.push({ x: hook.x, y: hook.y });
+      hook.bounces += 1;
+      this._spawnSparks(hook.x, hook.y, '#d97706', 4);
+      return true;
+    }
+    return false;
+  };
+
+  // Carpenter update: nail cooldown + mallet contact (10 dmg, 0.7s
+  // per-enemy cooldown). Nailing itself happens on wall bounce.
+  ArenaEngine.prototype._updateCarpenter = function (f, w, dt, enemies, baseDmg) {
+    if (!f.alive) return;
+    if (w.carpTimer > 0) w.carpTimer = Math.max(0, w.carpTimer - dt);
+    const dmg = Math.round(baseDmg);
+    for (let ei = 0; ei < enemies.length; ei++) {
+      const enemy = enemies[ei];
+      if (!enemy.alive) continue;
+      if (w.hitCooldowns[enemy.uid] > 0) continue;
+      if (dist(f.x, f.y, enemy.x, enemy.y) <= f.radius + enemy.radius + 2) {
+        w.hitCooldowns[enemy.uid] = 0.7;
+        this._applyDamage(f, enemy, dmg, { color: '#fbbf24', label: '-' + dmg });
+        this._spawnSparks(enemy.x, enemy.y, '#fde68a', 6);
+        if (global.BVBAudio && global.BVBAudio.carpHit) global.BVBAudio.carpHit();
+      }
+    }
+  };
+
   ArenaEngine.prototype._updateProjectiles = function (dt) {
     const minB = WALL_PAD + this.shrinkInset;
     const maxB = WORLD - WALL_PAD - this.shrinkInset;
@@ -2174,8 +2522,40 @@
         }
       }
 
+      const prevPX = p.x;
+      const prevPY = p.y;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+
+      // Carpenter boards block projectiles: the shot disappears and
+      // damages the board (shells detonate on it; the boomerang is
+      // turned back instead of being destroyed).
+      if (this.boards.length) {
+        let boardHit = false;
+        for (let bi = 0; bi < this.boards.length; bi++) {
+          const board = this.boards[bi];
+          if (!segmentIntersectsRect(prevPX, prevPY, p.x, p.y,
+            board.x - p.radius, board.y - p.radius,
+            board.w + p.radius * 2, board.h + p.radius * 2)) continue;
+          boardHit = true;
+          this._spawnSparks(p.x, p.y, '#d97706', 7);
+          if (p.kind === 'shell') this._detonateShell(p);
+          if (p.kind !== 'boomerang' || this.elapsed - (p.lastBoardHit || -9) > 0.5) {
+            p.lastBoardHit = this.elapsed;
+            this._damageBoard(board, p.damage);
+          }
+          if (p.kind === 'boomerang') {
+            p.returning = true;
+            p.x = prevPX;
+            p.y = prevPY;
+          }
+          break;
+        }
+        if (boardHit && p.kind !== 'boomerang') {
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+      }
 
       // Wall interaction
       if (p.x < minB || p.x > maxB || p.y < minB || p.y > maxB) {
@@ -2730,6 +3110,73 @@
       ctx.restore();
     }
 
+    // Carpenter boards (terrain, under balls): wood plank with grain,
+    // corner nails, owner-colored edge; cracks deepen as durability
+    // falls (<=20 one crack, <=10 two cracks + darkening).
+    for (let i = 0; i < this.boards.length; i++) {
+      const b = this.boards[i];
+      const horiz = b.w > b.h;
+      ctx.save();
+      const grad = ctx.createLinearGradient(b.x, b.y, b.x + b.w, b.y + b.h);
+      grad.addColorStop(0, '#b45309');
+      grad.addColorStop(1, '#92400e');
+      ctx.fillStyle = grad;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      if (b.hp <= 10) {
+        ctx.fillStyle = 'rgba(41, 20, 4, 0.35)';
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+      }
+      // Wood grain along the long axis
+      ctx.strokeStyle = 'rgba(120, 53, 15, 0.75)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let g = 1; g <= 3; g++) {
+        const off = (g / 4) * (horiz ? b.h : b.w);
+        if (horiz) {
+          ctx.moveTo(b.x + 3, b.y + off);
+          ctx.lineTo(b.x + b.w - 3, b.y + off + Math.sin(b.seed + g) * 2);
+        } else {
+          ctx.moveTo(b.x + off, b.y + 3);
+          ctx.lineTo(b.x + off + Math.sin(b.seed + g) * 2, b.y + b.h - 3);
+        }
+      }
+      ctx.stroke();
+      // Cracks by durability
+      const crackCount = b.hp <= 10 ? 2 : (b.hp <= 20 ? 1 : 0);
+      ctx.strokeStyle = 'rgba(30, 15, 3, 0.9)';
+      ctx.lineWidth = 1.8;
+      for (let ci = 0; ci < crackCount; ci++) {
+        const s = b.seed + ci * 37.7;
+        const along = 0.3 + 0.4 * Math.abs(Math.sin(s));
+        ctx.beginPath();
+        let px = horiz ? b.x + b.w * along : b.x + 2;
+        let py = horiz ? b.y + 2 : b.y + b.h * along;
+        ctx.moveTo(px, py);
+        for (let seg = 0; seg < 4; seg++) {
+          if (horiz) {
+            px += Math.sin(s + seg * 2.1) * 7;
+            py += (b.h - 4) / 4;
+          } else {
+            px += (b.w - 4) / 4;
+            py += Math.sin(s + seg * 2.1) * 7;
+          }
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      // Owner-colored edge + corner nails
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = '#e7e5e4';
+      [[5, 5], [b.w - 5, 5], [5, b.h - 5], [b.w - 5, b.h - 5]].forEach(function (pt) {
+        ctx.beginPath();
+        ctx.arc(b.x + pt[0], b.y + pt[1], 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+
     // Shackles tethers
     for (let i = 0; i < this.tethers.length; i++) {
       const t = this.tethers[i];
@@ -3227,6 +3674,53 @@
 
     // Hen: no rotating weapon (comb/beak drawn on the body)
     if (w.type === 'hen') {
+      return;
+    }
+
+    // Carpenter: wooden mallet at the front edge + eyes, facing the
+    // movement direction (no rotating weapon damage; contact mallet)
+    if (w.type === 'carpenter') {
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(w.angle);
+      // Eyes
+      ctx.fillStyle = '#ffffff';
+      [-1, 1].forEach(function (side) {
+        ctx.beginPath();
+        ctx.arc(r * 0.45, side * 6.5, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1f2937';
+        ctx.beginPath();
+        ctx.arc(r * 0.45 + 1.2, side * 6.5, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+      });
+      // Mallet handle + head, slight swing bob
+      const bob = Math.sin(this.elapsed * 7) * 0.12;
+      ctx.rotate(bob);
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(r - 7, 0);
+      ctx.lineTo(r + 11, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#b45309';
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.rect(r + 7, -8, 11, 16);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(120, 53, 15, 0.8)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(r + 10.5, -8);
+      ctx.lineTo(r + 10.5, 8);
+      ctx.moveTo(r + 14.5, -8);
+      ctx.lineTo(r + 14.5, 8);
+      ctx.stroke();
+      ctx.restore();
       return;
     }
 

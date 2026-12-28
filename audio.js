@@ -548,6 +548,71 @@
     osc.stop(t + 0.05);
   }
 
+  function carpNail() {
+    const c = ensureCtx();
+    if (!c || !throttle('carpNail', 160)) return;
+    const t = c.currentTime;
+    [0, 0.07].forEach(function (off) {
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(210, t + off);
+      osc.frequency.exponentialRampToValueAtTime(95, t + off + 0.05);
+      gain.gain.setValueAtTime(0.07, t + off);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + off + 0.06);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(t + off);
+      osc.stop(t + off + 0.07);
+    });
+  }
+
+  function carpHit() {
+    const c = ensureCtx();
+    if (!c || !throttle('carpHit', 130)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, t);
+    osc.frequency.exponentialRampToValueAtTime(70, t + 0.09);
+    gain.gain.setValueAtTime(0.09, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.11);
+  }
+
+  function carpBreak() {
+    const c = ensureCtx();
+    if (!c || !throttle('carpBreak', 160)) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(340, t);
+    osc.frequency.exponentialRampToValueAtTime(55, t + 0.22);
+    gain.gain.setValueAtTime(0.07, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.23);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(t);
+    osc.stop(t + 0.24);
+    [0.02, 0.08, 0.14].forEach(function (off) {
+      const o2 = c.createOscillator();
+      const g2 = c.createGain();
+      o2.type = 'square';
+      o2.frequency.setValueAtTime(900 - off * 3000, t + off);
+      g2.gain.setValueAtTime(0.03, t + off);
+      g2.gain.exponentialRampToValueAtTime(0.001, t + off + 0.04);
+      o2.connect(g2);
+      g2.connect(c.destination);
+      o2.start(t + off);
+      o2.stop(t + off + 0.05);
+    });
+  }
+
   global.BVBAudio = {
     unlock: unlock,
     setMuted: setMuted,
@@ -577,5 +642,8 @@
     henLay: henLay,
     henHatch: henHatch,
     henPeck: henPeck,
+    carpNail: carpNail,
+    carpHit: carpHit,
+    carpBreak: carpBreak,
   };
 })(window);

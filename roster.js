@@ -379,6 +379,23 @@
       tag: '繁殖滚雪球',
     },
 
+    {
+      id: 'carpenter',
+      name: '木匠',
+      rarity: 'legendary',
+      starter: false,
+      color: '#b45309',
+      accent: '#fde68a',
+      hp: 140,
+      speed: 210,
+      radius: 24,
+      baseDamage: 10,
+      weaponType: 'carpenter',
+      abilityName: '钉板掩体',
+      abilityDesc: '撞墙时向场内钉一块随机长度的实体木板改地形：挡球挡投射物，敌人撞板受伤且木板开裂破碎。躲在板后保血，但也可能把自己封角。',
+      tag: '钉板掩体',
+    },
+
     // === MYTHIC ===
     {
       id: 'laser',
@@ -561,6 +578,9 @@
         break;
       case 'hen':
         glyph = '<circle cx="20" cy="24" r="11" fill="' + c + '"/><circle cx="15" cy="13" r="3.2" fill="#ef4444"/><circle cx="20" cy="11" r="3.6" fill="#ef4444"/><circle cx="25" cy="13" r="3.2" fill="#ef4444"/><polygon points="29,22 37,25 29,28" fill="#f97316"/><circle cx="24" cy="21" r="2" fill="#1f2937"/><ellipse cx="12" cy="33" rx="5" ry="6" fill="#ffffff" stroke="' + a + '" stroke-width="1.6"/>';
+        break;
+      case 'carpenter':
+        glyph = '<rect x="7" y="27" width="30" height="8" rx="1.5" fill="' + c + '" stroke="' + a + '" stroke-width="1.8"/><line x1="10" y1="31" x2="34" y2="31" stroke="' + a + '" stroke-width="1.4" stroke-opacity="0.7"/><circle cx="11" cy="30" r="1.4" fill="' + a + '"/><circle cx="33" cy="32" r="1.4" fill="' + a + '"/><line x1="16" y1="26" x2="27" y2="13" stroke="' + a + '" stroke-width="3" stroke-linecap="round"/><rect x="22" y="7" width="13" height="8" rx="2" transform="rotate(45 28 11)" fill="' + c + '" stroke="' + a + '" stroke-width="1.6"/>';
         break;
       case 'laser':
         glyph = '<line x1="9" y1="33" x2="35" y2="11" stroke="' + c + '" stroke-width="6" stroke-linecap="round" stroke-opacity="0.45"/><line x1="9" y1="33" x2="35" y2="11" stroke="' + a + '" stroke-width="2.6" stroke-linecap="round"/><circle cx="33" cy="13" r="4" fill="' + c + '"/>';
